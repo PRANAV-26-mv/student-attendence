@@ -7,7 +7,26 @@ This repository includes a Render Blueprint ([render.yaml](../render.yaml)) that
 
 ---
 
-## Option A: One-Click Blueprint Deploy (Recommended)
+## Option A: Single-Service Docker Deploy (Default Root Web Service)
+
+If you create a **Web Service** in Render pointing directly at `PRANAV-26-mv/student-attendence` with Root Directory `.` and Language **Docker**, Render uses the root [Dockerfile](../Dockerfile), which runs both FastAPI (`127.0.0.1:8000`) and Next.js (`0.0.0.0:$PORT`) with same-origin `/api/*` proxying.
+
+Recommended Environment Variables on the Render Web Service:
+- `SECRET_KEY`: random 64-char secret
+- `CSRF_SECRET_KEY`: random 64-char secret
+- `COOKIE_SECURE`: `true`
+- `SCIP_INITIAL_ADMIN_EMAIL`: e.g. `admin@gmail.com`
+- `SCIP_INITIAL_ADMIN_PASSWORD`: your chosen admin password
+- `SCIP_AUTO_SEED_DEMO`: `true` *(optional: seeds Sunflower/Mechanical/AS/IB blocks + Digital Library + demo Faculty/Student)*
+- `SCIP_DEMO_FACULTY_EMAIL`: `faculty@gmail.com`
+- `SCIP_DEMO_FACULTY_PASSWORD`: `faculty`
+- `SCIP_DEMO_STUDENT_EMAIL`: `student@gmail.com`
+- `SCIP_DEMO_STUDENT_PASSWORD`: `student`
+- `DATABASE_URL`: *(optional)* attach a Render PostgreSQL External/Internal URL for persistent database storage across redeploys.
+
+---
+
+## Option B: Multi-Service Blueprint Deploy (`render.yaml`)
 
 1. Push your latest code to GitHub (`https://github.com/PRANAV-26-mv/student-attendence`).
 2. Log in to [Render Dashboard](https://dashboard.render.com).
