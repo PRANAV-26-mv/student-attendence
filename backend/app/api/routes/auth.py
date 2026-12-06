@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+import os
 import secrets
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy import desc, func, select
@@ -47,6 +48,31 @@ router = APIRouter(prefix="/api/auth", tags=["Authentication"])
 async def bootstrap_status(db: AsyncSession = Depends(get_db)):
     user_count = (await db.execute(select(func.count(User.id)))).scalar() or 0
     return {"initialized": user_count > 0, "user_count": user_count}
+
+
+@router.get("/demo-accounts")
+async def get_demo_accounts(db: AsyncSession = Depends(get_db)):
+    if os.getenv("SCIP_AUTO_SEED_DEMO", "").lower() != "true":
+        return {"enabled": False, "accounts": []}
+
+    accounts = []
+    candidates = [
+        ("admin", "Admin Command Portal", os.getenv("SCIP_INITIAL_ADMIN_EMAIL", ""), os.getenv("SCIP_INITIAL_ADMIN_PASSWORD", "")),
+        ("faculty", "Faculty Teaching Portal", os.getenv("SCIP_DEMO_FACULTY_EMAIL", ""), os.getenv("SCIP_DEMO_FACULTY_PASSWORD", "")),
+        ("student", "Student Intelligence Portal", os.getenv("SCIP_DEMO_STUDENT_EMAIL", ""), os.getenv("SCIP_DEMO_STUDENT_PASSWORD", "")),
+    ]
+    for role_name, label, email, pw in candidates:
+        if not email or not pw:
+            continue
+        user_exists = (await db.execute(select(User.id).where(User.email == email.lower().strip(), User.is_active.is_(True)))).scalar_one_or_none()
+        if user_exists:
+            accounts.append({
+                "role": role_name,
+                "label": label,
+                "email": email.lower().strip(),
+                "password": pw,
+            })
+    return {"enabled": len(accounts) > 0, "accounts": accounts}
 
 
 @router.post("/setup-initial")

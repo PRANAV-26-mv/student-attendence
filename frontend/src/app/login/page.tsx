@@ -338,6 +338,13 @@ export default function UnifiedLoginPage() {
               >
                 {submitting ? "Signing In..." : "Sign In"}
               </button>
+
+              <Link
+                href="/demo"
+                className="flex min-h-11 w-full items-center justify-center rounded-xl border border-[var(--border-glass)] bg-[var(--bg-lavender)]/70 px-5 py-2.5 text-sm font-bold text-[#6D28D9] transition hover:border-[#8B5CF6] dark:text-[#C4B5FD]"
+              >
+                Demo Login (Select Admin / Faculty / Student)
+              </Link>
             </form>
           )}
 

@@ -56,6 +56,12 @@ export default function LandingPage() {
                   <ArrowRight className="h-4 w-4" aria-hidden="true" />
                 </Link>
                 <Link
+                  href="/demo"
+                  className="inline-flex min-h-12 items-center gap-2 rounded-2xl border border-[#8B5CF6]/50 bg-[var(--bg-lavender)]/70 px-6 py-3 text-sm font-bold text-[#6D28D9] transition hover:border-[#6D28D9] dark:text-[#C4B5FD]"
+                >
+                  Demo Login
+                </Link>
+                <Link
                   href="/features"
                   className="inline-flex min-h-12 items-center gap-2 rounded-2xl border border-[var(--border-glass)] bg-[var(--bg-glass)] px-6 py-3 text-sm font-bold transition hover:border-[#8B5CF6]"
                 >

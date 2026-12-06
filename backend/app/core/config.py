@@ -1,6 +1,10 @@
 from functools import lru_cache
 import secrets
+from dotenv import load_dotenv
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+load_dotenv("../.env")
+load_dotenv(".env")
 
 
 class Settings(BaseSettings):

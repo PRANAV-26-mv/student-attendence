@@ -74,6 +74,25 @@ async def test_auth_rbac_2fa_and_password_reset(test_env):
         )
         assert locked.status_code == 403
 
+        # Demo accounts endpoint returns disabled unless SCIP_AUTO_SEED_DEMO=true
+        old_demo_flag = os.environ.pop("SCIP_AUTO_SEED_DEMO", None)
+        da_off = await client.get("/api/auth/demo-accounts")
+        assert da_off.status_code == 200
+        assert da_off.json()["enabled"] is False
+
+        # When SCIP_AUTO_SEED_DEMO=true and matching accounts exist, returns selectable demo accounts
+        os.environ["SCIP_AUTO_SEED_DEMO"] = "true"
+        os.environ["SCIP_INITIAL_ADMIN_EMAIL"] = "admin.test@scip.campus.edu"
+        os.environ["SCIP_INITIAL_ADMIN_PASSWORD"] = "SuperStrongAdmin#2026"
+        da_on = await client.get("/api/auth/demo-accounts")
+        assert da_on.status_code == 200
+        assert da_on.json()["enabled"] is True
+        assert da_on.json()["accounts"][0]["email"] == "admin.test@scip.campus.edu"
+        if old_demo_flag is not None:
+            os.environ["SCIP_AUTO_SEED_DEMO"] = old_demo_flag
+        else:
+            os.environ.pop("SCIP_AUTO_SEED_DEMO", None)
+
         # 1. Unified login routes all roles cleanly and returns role
         u_adm = await client.post(
             "/api/auth/login",
