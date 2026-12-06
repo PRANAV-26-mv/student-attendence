@@ -45,6 +45,14 @@ RUN sed -i 's/\r$//' /app/start.sh && chmod +x /app/start.sh
 
 ENV PORT=3000
 ENV PYTHONUNBUFFERED=1
+# Initial first-boot defaults when database is empty (override in Render Environment tab)
+ENV SCIP_INITIAL_ADMIN_EMAIL=admin@gmail.com
+ENV SCIP_INITIAL_ADMIN_PASSWORD=admin
+ENV SCIP_AUTO_SEED_DEMO=true
+ENV SCIP_DEMO_FACULTY_EMAIL=faculty@gmail.com
+ENV SCIP_DEMO_FACULTY_PASSWORD=faculty
+ENV SCIP_DEMO_STUDENT_EMAIL=student@gmail.com
+ENV SCIP_DEMO_STUDENT_PASSWORD=student
 EXPOSE 3000
 
 CMD ["/app/start.sh"]

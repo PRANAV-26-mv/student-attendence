@@ -2,7 +2,7 @@ from contextlib import asynccontextmanager
 import os
 from fastapi import FastAPI, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.api.routes import admin, auth, campus, faculty, iot, student
 from app.core.config import get_settings
@@ -22,22 +22,22 @@ async def lifespan(app: FastAPI):
         await ensure_roles_and_permissions(db)
         await db.commit()
 
-        admin_email = os.getenv("SCIP_INITIAL_ADMIN_EMAIL", "").strip()
-        admin_pw = os.getenv("SCIP_INITIAL_ADMIN_PASSWORD", "").strip()
-        admin_name = os.getenv("SCIP_INITIAL_ADMIN_NAME", "SCIP Platform Administrator").strip()
-        if admin_email and admin_pw:
-            existing = (await db.execute(select(User).where(User.email == admin_email.lower()))).scalar_one_or_none()
-            if not existing:
+        total_users = (await db.execute(select(func.count(User.id)))).scalar() or 0
+        if total_users == 0:
+            admin_email = os.getenv("SCIP_INITIAL_ADMIN_EMAIL", "").strip()
+            admin_pw = os.getenv("SCIP_INITIAL_ADMIN_PASSWORD", "").strip()
+            admin_name = os.getenv("SCIP_INITIAL_ADMIN_NAME", "SCIP Platform Administrator").strip()
+            if admin_email and admin_pw:
                 await provision_admin(db, email=admin_email, password=admin_pw, full_name=admin_name)
 
-        if os.getenv("SCIP_AUTO_SEED_DEMO", "").lower() == "true":
-            await seed_demo_data(
-                db,
-                faculty_email=os.getenv("SCIP_DEMO_FACULTY_EMAIL", "dr.elena.vance@scip.demo.edu"),
-                faculty_password=os.getenv("SCIP_DEMO_FACULTY_PASSWORD") or None,
-                student_email=os.getenv("SCIP_DEMO_STUDENT_EMAIL", "maya.lin@scip.demo.edu"),
-                student_password=os.getenv("SCIP_DEMO_STUDENT_PASSWORD") or None,
-            )
+            if os.getenv("SCIP_AUTO_SEED_DEMO", "").lower() == "true":
+                await seed_demo_data(
+                    db,
+                    faculty_email=os.getenv("SCIP_DEMO_FACULTY_EMAIL", "faculty@gmail.com"),
+                    faculty_password=os.getenv("SCIP_DEMO_FACULTY_PASSWORD") or None,
+                    student_email=os.getenv("SCIP_DEMO_STUDENT_EMAIL", "student@gmail.com"),
+                    student_password=os.getenv("SCIP_DEMO_STUDENT_PASSWORD") or None,
+                )
     yield
 
 

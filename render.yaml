@@ -36,11 +36,19 @@ services:
           name: scip-frontend
           property: host
       - key: SCIP_INITIAL_ADMIN_EMAIL
-        sync: false
+        value: admin@gmail.com
       - key: SCIP_INITIAL_ADMIN_PASSWORD
-        sync: false
+        value: admin
       - key: SCIP_AUTO_SEED_DEMO
-        value: "false"
+        value: "true"
+      - key: SCIP_DEMO_FACULTY_EMAIL
+        value: faculty@gmail.com
+      - key: SCIP_DEMO_FACULTY_PASSWORD
+        value: faculty
+      - key: SCIP_DEMO_STUDENT_EMAIL
+        value: student@gmail.com
+      - key: SCIP_DEMO_STUDENT_PASSWORD
+        value: student
 
   - type: web
     name: scip-frontend
