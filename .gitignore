@@ -1,0 +1,39 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite3
+.pytest_cache/
+.coverage
+htmlcov/
+backups/*.json
+backups/*.sql
+
+# Node / Next.js
+node_modules/
+frontend/.next/
+frontend/out/
+frontend/build/
+frontend/coverage/
+frontend/playwright-report/
+frontend/test-results/
+npm-debug.log*
+
+# Environment & Secrets
+.env
+.env.local
+.env.production
+*.pem
+*.key
+hardware/esp32/config.h
+
+# IDE & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
