@@ -64,6 +64,16 @@ async def test_auth_rbac_2fa_and_password_reset(test_env):
 
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
+        # 0. Bootstrap status is initialized, so setup-initial is permanently locked (403)
+        bs = await client.get("/api/auth/bootstrap-status")
+        assert bs.status_code == 200
+        assert bs.json()["initialized"] is True
+        locked = await client.post(
+            "/api/auth/setup-initial",
+            json={"admin_email": "hacker@example.com", "admin_password": "password123"},
+        )
+        assert locked.status_code == 403
+
         # 1. Unified login routes all roles cleanly and returns role
         u_adm = await client.post(
             "/api/auth/login",

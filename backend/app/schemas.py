@@ -9,6 +9,17 @@ class LoginRequest(BaseModel):
     totp_code: str | None = Field(default=None, max_length=10)
 
 
+class InitialSetupRequest(BaseModel):
+    admin_email: EmailStr
+    admin_password: str = Field(min_length=4, max_length=128)
+    admin_name: str = Field(default="Campus Administrator", min_length=2, max_length=150)
+    seed_campus_blocks: bool = True
+    faculty_email: EmailStr | None = None
+    faculty_password: str | None = Field(default=None, min_length=4, max_length=128)
+    student_email: EmailStr | None = None
+    student_password: str | None = Field(default=None, min_length=4, max_length=128)
+
+
 class ForgotPasswordRequest(BaseModel):
     email: EmailStr
 

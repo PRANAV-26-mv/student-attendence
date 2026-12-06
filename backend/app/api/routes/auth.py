@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta, timezone
 import secrets
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from sqlalchemy import desc, select
+from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -32,13 +32,55 @@ from app.models.library_campus import NotificationPreference
 from app.schemas import (
     Enable2FARequest,
     ForgotPasswordRequest,
+    InitialSetupRequest,
     LoginRequest,
     ResetPasswordRequest,
 )
 from app.services.audit_service import record_audit_log
 from app.services.email_service import send_email_message
+from app.services.provisioning import provision_admin, seed_demo_data
 
 router = APIRouter(prefix="/api/auth", tags=["Authentication"])
+
+
+@router.get("/bootstrap-status")
+async def bootstrap_status(db: AsyncSession = Depends(get_db)):
+    user_count = (await db.execute(select(func.count(User.id)))).scalar() or 0
+    return {"initialized": user_count > 0, "user_count": user_count}
+
+
+@router.post("/setup-initial")
+async def setup_initial_campus(
+    payload: InitialSetupRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    user_count = (await db.execute(select(func.count(User.id)))).scalar() or 0
+    if user_count > 0:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Platform is already initialized.",
+        )
+
+    admin_user = await provision_admin(
+        db,
+        email=payload.admin_email,
+        password=payload.admin_password,
+        full_name=payload.admin_name,
+    )
+    seeded = None
+    if payload.seed_campus_blocks:
+        seeded = await seed_demo_data(
+            db,
+            faculty_email=payload.faculty_email or "faculty@gmail.com",
+            faculty_password=payload.faculty_password,
+            student_email=payload.student_email or "student@gmail.com",
+            student_password=payload.student_password,
+        )
+    return {
+        "status": "initialized",
+        "admin_email": admin_user.email,
+        "seeded": seeded,
+    }
 
 
 async def _authenticate_and_issue_cookies(
