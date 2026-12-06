@@ -55,15 +55,37 @@ class Settings(BaseSettings):
 
     @property
     def cors_origins(self) -> list[str]:
-        return [o.strip() for o in self.ALLOWED_ORIGINS.split(",") if o.strip()]
+        origins: list[str] = []
+        for raw in self.ALLOWED_ORIGINS.split(","):
+            o = raw.strip().rstrip("/")
+            if not o:
+                continue
+            if o.startswith("http://") or o.startswith("https://"):
+                origins.append(o)
+            else:
+                origins.append(f"https://{o}")
+        return origins
+
+    @property
+    def async_database_url(self) -> str:
+        url = self.DATABASE_URL
+        if url.startswith("postgres://"):
+            return url.replace("postgres://", "postgresql+asyncpg://", 1)
+        if url.startswith("postgresql://"):
+            return url.replace("postgresql://", "postgresql+asyncpg://", 1)
+        return url
 
     @property
     def sync_database_url(self) -> str:
         url = self.DATABASE_URL
         if url.startswith("sqlite+aiosqlite:///"):
             return url.replace("sqlite+aiosqlite:///", "sqlite:///")
+        if url.startswith("postgres://"):
+            return url.replace("postgres://", "postgresql+psycopg2://", 1)
         if url.startswith("postgresql+asyncpg://"):
-            return url.replace("postgresql+asyncpg://", "postgresql+psycopg2://")
+            return url.replace("postgresql+asyncpg://", "postgresql+psycopg2://", 1)
+        if url.startswith("postgresql://"):
+            return url.replace("postgresql://", "postgresql+psycopg2://", 1)
         return url
 
 

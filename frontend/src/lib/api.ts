@@ -1,8 +1,13 @@
 export const API_BASE =
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+  process.env.NEXT_PUBLIC_USE_PROXY === "true"
+    ? ""
+    : process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
+const rawWs = process.env.NEXT_PUBLIC_WS_URL || "ws://localhost:8000/ws/campus";
 export const WS_BASE =
-  process.env.NEXT_PUBLIC_WS_URL || "ws://localhost:8000/ws/campus";
+  rawWs.startsWith("ws://") || rawWs.startsWith("wss://")
+    ? rawWs
+    : `wss://${rawWs.replace(/^https?:\/\//, "")}/ws/campus`;
 
 function getCookie(name: string): string | null {
   if (typeof document === "undefined") return null;

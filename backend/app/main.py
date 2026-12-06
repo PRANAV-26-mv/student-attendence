@@ -1,12 +1,15 @@
 from contextlib import asynccontextmanager
+import os
 from fastapi import FastAPI, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import select
 
 from app.api.routes import admin, auth, campus, faculty, iot, student
 from app.core.config import get_settings
 from app.core.database import AsyncSessionLocal, init_db
 from app.core.rate_limit import client_ip, rate_limiter
-from app.services.provisioning import ensure_roles_and_permissions
+from app.models.auth import User
+from app.services.provisioning import ensure_roles_and_permissions, provision_admin, seed_demo_data
 from app.services.realtime import realtime_hub
 
 settings = get_settings()
@@ -18,6 +21,23 @@ async def lifespan(app: FastAPI):
     async with AsyncSessionLocal() as db:
         await ensure_roles_and_permissions(db)
         await db.commit()
+
+        admin_email = os.getenv("SCIP_INITIAL_ADMIN_EMAIL", "").strip()
+        admin_pw = os.getenv("SCIP_INITIAL_ADMIN_PASSWORD", "").strip()
+        admin_name = os.getenv("SCIP_INITIAL_ADMIN_NAME", "SCIP Platform Administrator").strip()
+        if admin_email and admin_pw:
+            existing = (await db.execute(select(User).where(User.email == admin_email.lower()))).scalar_one_or_none()
+            if not existing:
+                await provision_admin(db, email=admin_email, password=admin_pw, full_name=admin_name)
+
+        if os.getenv("SCIP_AUTO_SEED_DEMO", "").lower() == "true":
+            await seed_demo_data(
+                db,
+                faculty_email=os.getenv("SCIP_DEMO_FACULTY_EMAIL", "dr.elena.vance@scip.demo.edu"),
+                faculty_password=os.getenv("SCIP_DEMO_FACULTY_PASSWORD") or None,
+                student_email=os.getenv("SCIP_DEMO_STUDENT_EMAIL", "maya.lin@scip.demo.edu"),
+                student_password=os.getenv("SCIP_DEMO_STUDENT_PASSWORD") or None,
+            )
     yield
 
 

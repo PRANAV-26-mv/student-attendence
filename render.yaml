@@ -1,0 +1,66 @@
+databases:
+  - name: scip-postgres
+    databaseName: scip_db
+    user: scip_user
+    plan: free
+
+services:
+  - type: web
+    name: scip-backend
+    runtime: python
+    rootDir: backend
+    plan: free
+    buildCommand: pip install -r requirements-postgres.txt
+    startCommand: alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.8"
+      - key: APP_ENV
+        value: production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: scip-postgres
+          property: connectionString
+      - key: SECRET_KEY
+        generateValue: true
+      - key: CSRF_SECRET_KEY
+        generateValue: true
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: COOKIE_SAMESITE
+        value: lax
+      - key: ALLOWED_ORIGINS
+        fromService:
+          type: web
+          name: scip-frontend
+          property: host
+      - key: SCIP_INITIAL_ADMIN_EMAIL
+        sync: false
+      - key: SCIP_INITIAL_ADMIN_PASSWORD
+        sync: false
+      - key: SCIP_AUTO_SEED_DEMO
+        value: "false"
+
+  - type: web
+    name: scip-frontend
+    runtime: node
+    rootDir: frontend
+    plan: free
+    buildCommand: npm ci && npm run build
+    startCommand: npm run start -- -p $PORT
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: NEXT_PUBLIC_USE_PROXY
+        value: "true"
+      - key: BACKEND_INTERNAL_URL
+        fromService:
+          type: web
+          name: scip-backend
+          property: host
+      - key: NEXT_PUBLIC_WS_URL
+        fromService:
+          type: web
+          name: scip-backend
+          property: host
