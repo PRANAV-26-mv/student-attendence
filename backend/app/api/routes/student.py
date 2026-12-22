@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
 from app.core.deps import get_current_user, require_roles
 from app.models import (
+    AcademicMessage,
     AcademicResult,
     Assignment,
     AssignmentSubmission,
@@ -15,6 +16,8 @@ from app.models import (
     Classroom,
     Course,
     Department,
+    Faculty,
+    FacultySubjectAssignment,
     LibraryBook,
     LibraryTransaction,
     Notification,
@@ -30,6 +33,7 @@ from app.models import (
     User,
 )
 from app.schemas import (
+    AcademicMessageCreate,
     AssignmentSubmitRequest,
     AssistantQueryRequest,
     LibraryBorrowRequest,
@@ -37,6 +41,11 @@ from app.schemas import (
     ProjectTeamCreate,
 )
 from app.services.ai_service import ask_campus_assistant, compute_student_intelligence
+from app.services.library_service import (
+    get_library_analytics,
+    get_personalized_research_recommendations,
+)
+from app.services.realtime import realtime_hub
 
 router = APIRouter(
     prefix="/api/student",
@@ -355,13 +364,15 @@ async def student_library(
         )
     ).scalars().all()
     all_books = {b.id: b for b in (await db.execute(select(LibraryBook))).scalars().all()}
-    papers = (await db.execute(select(ResearchResource))).scalars().all()
+    recommendations = await get_personalized_research_recommendations(db, stu)
+    analytics = await get_library_analytics(db)
 
     return {
         "books": [
             {
                 "id": b.id,
                 "isbn": b.isbn,
+                "rfid_tag_uid": b.rfid_tag_uid,
                 "title": b.title,
                 "author": b.author,
                 "category": b.category,
@@ -384,19 +395,8 @@ async def student_library(
             }
             for tx in txs
         ],
-        "research_recommendations": [
-            {
-                "id": p.id,
-                "title": p.title,
-                "authors": p.authors,
-                "category": p.category,
-                "tags": p.tags,
-                "abstract": p.abstract,
-                "url": p.url,
-                "published_year": p.published_year,
-            }
-            for p in papers
-        ],
+        "research_recommendations": recommendations,
+        "analytics": analytics,
     }
 
 
@@ -583,3 +583,113 @@ async def create_team_post(
     db.add(post)
     await db.commit()
     return {"id": post.id, "title": post.title}
+
+
+@router.get("/messages")
+async def student_messages(
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Module 2: Student <-> Faculty academic communication thread & assigned faculty contacts."""
+    stu = await _get_student_profile(db, user)
+    course_subjects = (
+        await db.execute(select(Subject).where(Subject.course_id == stu.course_id))
+    ).scalars().all()
+    subj_map = {s.id: s for s in course_subjects}
+    subj_ids = list(subj_map.keys())
+    assigns = (
+        (await db.execute(select(FacultySubjectAssignment).where(FacultySubjectAssignment.subject_id.in_(subj_ids)))).scalars().all()
+        if subj_ids
+        else []
+    )
+    fac_ids = {a.faculty_id for a in assigns}
+    fac_rows = (
+        (
+            await db.execute(
+                select(Faculty, User).join(User, Faculty.user_id == User.id).where(Faculty.id.in_(fac_ids))
+            )
+        ).all()
+        if fac_ids
+        else []
+    )
+    if not fac_rows:
+        fac_rows = (await db.execute(select(Faculty, User).join(User, Faculty.user_id == User.id))).all()
+
+    contacts = [
+        {
+            "user_id": fu.id,
+            "full_name": fu.full_name,
+            "email": fu.email,
+            "designation": f.designation,
+            "office_room": f.office_room,
+        }
+        for f, fu in fac_rows
+    ]
+
+    msgs = (
+        await db.execute(
+            select(AcademicMessage)
+            .where(
+                (AcademicMessage.sender_user_id == user.id)
+                | (AcademicMessage.recipient_user_id == user.id)
+            )
+            .order_by(AcademicMessage.created_at.asc())
+        )
+    ).scalars().all()
+    users_map = {u.id: u for u in (await db.execute(select(User))).scalars().all()}
+
+    return {
+        "faculty_contacts": contacts,
+        "messages": [
+            {
+                "id": m.id,
+                "sender_user_id": m.sender_user_id,
+                "sender_name": users_map[m.sender_user_id].full_name if m.sender_user_id in users_map else "",
+                "recipient_user_id": m.recipient_user_id,
+                "recipient_name": users_map[m.recipient_user_id].full_name if m.recipient_user_id in users_map else "",
+                "subject_code": subj_map[m.subject_id].code if m.subject_id in subj_map else None,
+                "message": m.message,
+                "is_mine": m.sender_user_id == user.id,
+                "created_at": m.created_at.isoformat(),
+            }
+            for m in msgs
+        ],
+    }
+
+
+@router.post("/messages")
+async def student_send_message(
+    payload: AcademicMessageCreate,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    await _get_student_profile(db, user)
+    recipient = (await db.execute(select(User).where(User.id == payload.recipient_user_id))).scalar_one_or_none()
+    if not recipient or not recipient.is_active:
+        raise HTTPException(status_code=404, detail="Faculty recipient not found.")
+    fac = (await db.execute(select(Faculty).where(Faculty.user_id == recipient.id))).scalar_one_or_none()
+    if not fac:
+        raise HTTPException(status_code=403, detail="Students can only message authorized faculty members.")
+
+    msg = AcademicMessage(
+        sender_user_id=user.id,
+        recipient_user_id=recipient.id,
+        subject_id=payload.subject_id,
+        message=payload.message.strip(),
+    )
+    db.add(msg)
+    db.add(
+        Notification(
+            user_id=recipient.id,
+            title=f"Message from {user.full_name}",
+            message=payload.message.strip()[:160],
+            category="general",
+            is_essential=False,
+        )
+    )
+    await db.commit()
+    await realtime_hub.broadcast(
+        "communication.message",
+        {"sender_user_id": user.id, "recipient_user_id": recipient.id, "sender_name": user.full_name},
+    )
+    return {"id": msg.id, "status": "sent"}

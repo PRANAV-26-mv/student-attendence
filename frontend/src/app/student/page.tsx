@@ -95,10 +95,21 @@ export default function StudentPortalPage() {
   } | null>(null);
   const [timetable, setTimetable] = useState<{ id: number; day_of_week: string; start_time: string; end_time: string; subject_code: string; subject_name: string; classroom_code: string; building: string }[]>([]);
   const [library, setLibrary] = useState<{
-    books: { id: number; title: string; author: string; category: string; shelf_location: string; available_copies: number; total_copies: number }[];
+    books: { id: number; rfid_tag_uid?: string | null; title: string; author: string; category: string; shelf_location: string; available_copies: number; total_copies: number }[];
     my_transactions: { id: number; book_title: string; status: string; due_at: string }[];
-    research_recommendations: { id: number; title: string; authors: string; category: string; abstract: string; url: string }[];
+    research_recommendations: { id: number; title: string; authors: string; category: string; abstract: string; url: string; match_score?: number; match_reason?: string }[];
+    analytics?: { total_titles: number; available_copies: number; active_loans: number; rfid_kiosk_scans: number };
   } | null>(null);
+  const [resourcePlan, setResourcePlan] = useState<{
+    measurement_policy: string;
+    rooms: { id: number; room_code: string; building: string; pir_activity: string; led_state: string; scheduled_slots_count: number }[];
+  } | null>(null);
+  const [facultyComms, setFacultyComms] = useState<{
+    faculty_contacts: { user_id: number; full_name: string; email: string; designation: string; office_room: string }[];
+    messages: { id: number; sender_name: string; recipient_name: string; message: string; is_mine: boolean; created_at: string }[];
+  } | null>(null);
+  const [msgRecipientId, setMsgRecipientId] = useState<number>(0);
+  const [msgText, setMsgText] = useState("");
   const [labs, setLabs] = useState<{
     assets: { id: number; asset_code: string; name: string; category: string; status: string; classroom_code: string }[];
     bookings: { id: number; asset_id: number; start_time: string; purpose: string; status: string }[];
@@ -126,7 +137,7 @@ export default function StudentPortalPage() {
         return;
       }
       setUser(me);
-      const [d, att, ac, tt, lib, lb, q, lf, tp, nt, ntc] = await Promise.all([
+      const [d, att, ac, tt, lib, lb, q, lf, tp, nt, ntc, rp, fc] = await Promise.all([
         apiFetch<StudentDashboard>("/api/student/dashboard"),
         apiFetch<typeof attendance>("/api/student/attendance"),
         apiFetch<typeof academics>("/api/student/academics"),
@@ -138,6 +149,8 @@ export default function StudentPortalPage() {
         apiFetch<typeof teamPosts>("/api/student/team-matching"),
         apiFetch<typeof notifications>("/api/student/notifications"),
         apiFetch<typeof notices>("/api/campus/notices"),
+        apiFetch<typeof resourcePlan>("/api/campus/resource-planning"),
+        apiFetch<typeof facultyComms>("/api/student/messages"),
       ]);
       setDash(d);
       setAttendance(att);
@@ -150,6 +163,11 @@ export default function StudentPortalPage() {
       setTeamPosts(tp);
       setNotifications(nt);
       setNotices(ntc);
+      setResourcePlan(rp);
+      setFacultyComms(fc);
+      if (fc?.faculty_contacts[0]) {
+        setMsgRecipientId((prev) => prev || fc.faculty_contacts[0].user_id);
+      }
     } catch {
       router.push("/login");
     }
@@ -257,6 +275,18 @@ export default function StudentPortalPage() {
     await loadAll(bookSearch);
   };
 
+  const handleSendFacultyMessage = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!msgRecipientId || !msgText.trim()) return;
+    await apiFetch("/api/student/messages", {
+      method: "POST",
+      body: JSON.stringify({ recipient_user_id: msgRecipientId, message: msgText }),
+    });
+    setMsgText("");
+    setStatusMsg("Message sent to faculty.");
+    await loadAll(bookSearch);
+  };
+
   if (!user || !dash) {
     return (
       <div className="flex min-h-screen items-center justify-center text-sm font-semibold text-[var(--text-muted)]">
@@ -268,9 +298,9 @@ export default function StudentPortalPage() {
   const tabs: NavTab[] = [
     { id: "overview", label: "Dashboard & ID Wallet", icon: <LayoutDashboard className="h-4 w-4" aria-hidden="true" /> },
     { id: "attendance", label: "My Attendance", icon: <FileCheck2 className="h-4 w-4" aria-hidden="true" /> },
-    { id: "academics", label: "Academics & Tasks", icon: <GraduationCap className="h-4 w-4" aria-hidden="true" /> },
-    { id: "timetable", label: "Timetable", icon: <CalendarClock className="h-4 w-4" aria-hidden="true" /> },
-    { id: "library", label: "Digital Library & AI", icon: <BookOpen className="h-4 w-4" aria-hidden="true" /> },
+    { id: "academics", label: "M2: Progress & Faculty Chat", icon: <GraduationCap className="h-4 w-4" aria-hidden="true" /> },
+    { id: "timetable", label: "M3: Timetable & Rooms", icon: <CalendarClock className="h-4 w-4" aria-hidden="true" /> },
+    { id: "library", label: "M1: Digital Library & AI", icon: <BookOpen className="h-4 w-4" aria-hidden="true" /> },
     { id: "assistant", label: "AI Campus Assistant", icon: <Bot className="h-4 w-4" aria-hidden="true" /> },
     { id: "twin", label: "Digital Twin & Nav", icon: <Building2 className="h-4 w-4" aria-hidden="true" /> },
     { id: "services", label: "Labs, Queue & Teams", icon: <FlaskConical className="h-4 w-4" aria-hidden="true" /> },
@@ -498,25 +528,114 @@ export default function StudentPortalPage() {
               { key: "grade", header: "Grade", render: (r) => <span className="font-bold">{r.grade}</span> },
             ]}
           />
+
+          <div className="glass-card p-6 space-y-4">
+            <div>
+              <h2 className="text-base font-bold">Module 2: Faculty Interaction &amp; Academic Communication</h2>
+              <p className="text-xs text-[var(--text-muted)]">
+                Message your assigned faculty directly or tap your RFID Student ID Card on the shared ESP32 desk reader for live progress check-in.
+              </p>
+            </div>
+            <div className="max-h-60 space-y-2 overflow-y-auto rounded-2xl bg-[var(--bg-secondary)]/70 p-4">
+              {!facultyComms || facultyComms.messages.length === 0 ? (
+                <p className="text-xs text-[var(--text-muted)]">No messages yet. Start a conversation with your faculty below.</p>
+              ) : (
+                facultyComms.messages.map((m) => (
+                  <div key={m.id} className={`rounded-xl p-3 text-xs ${m.is_mine ? "bg-[#8B5CF6]/15 ml-6" : "bg-[var(--bg-glass)] mr-6"}`}>
+                    <p className="font-bold">{m.is_mine ? "You" : m.sender_name} &rarr; {m.recipient_name}</p>
+                    <p className="mt-0.5">{m.message}</p>
+                  </div>
+                ))
+              )}
+            </div>
+            <form onSubmit={handleSendFacultyMessage} className="grid gap-2 sm:grid-cols-4">
+              <select
+                aria-label="Select faculty contact"
+                className="scip-input"
+                value={msgRecipientId}
+                onChange={(e) => setMsgRecipientId(Number(e.target.value))}
+              >
+                {(facultyComms?.faculty_contacts || []).map((fc) => (
+                  <option key={fc.user_id} value={fc.user_id}>{fc.full_name} ({fc.office_room})</option>
+                ))}
+              </select>
+              <input
+                required
+                placeholder="Ask about assignments, attendance, or office hours..."
+                className="scip-input sm:col-span-2"
+                value={msgText}
+                onChange={(e) => setMsgText(e.target.value)}
+              />
+              <button type="submit" className="min-h-12 rounded-xl bg-gradient-to-r from-[#8B5CF6] to-[#6D28D9] text-sm font-bold text-white">
+                Send Message
+              </button>
+            </form>
+          </div>
         </div>
       )}
 
       {activeTab === "timetable" && (
-        <DataTable
-          caption="My weekly timetable"
-          rowKey={(r) => r.id}
-          rows={timetable}
-          columns={[
-            { key: "day", header: "Day", render: (r) => r.day_of_week },
-            { key: "time", header: "Slot", render: (r) => `${r.start_time} - ${r.end_time}` },
-            { key: "subj", header: "Subject", render: (r) => `${r.subject_code} (${r.subject_name})` },
-            { key: "room", header: "Location", render: (r) => `${r.classroom_code} (${r.building})` },
-          ]}
-        />
+        <div className="space-y-5">
+          {resourcePlan && (
+            <div className="glass-card p-5 space-y-3">
+              <div>
+                <h2 className="text-base font-bold">Module 3: Live Classroom PIR &amp; LED Status</h2>
+                <p className="text-xs text-[var(--text-muted)]">{resourcePlan.measurement_policy}</p>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+                {resourcePlan.rooms.map((rm) => (
+                  <div key={rm.id} className="rounded-2xl border border-[var(--border-glass)] bg-[var(--bg-secondary)]/65 p-3 text-xs space-y-1">
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold">{rm.room_code}</span>
+                      <span
+                        className={`inline-block h-3 w-3 rounded-full ${
+                          rm.led_state === "occupied"
+                            ? "bg-[#EF4444]"
+                            : rm.led_state === "idle_waste"
+                            ? "bg-[#F59E0B]"
+                            : "bg-[#10B981]"
+                        }`}
+                        title={`LED: ${rm.led_state}`}
+                      />
+                    </div>
+                    <p className="text-[var(--text-muted)]">{rm.building}</p>
+                    <p className="font-semibold capitalize">LED: {rm.led_state.replace("_", " ")}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+          <DataTable
+            caption="My weekly timetable"
+            rowKey={(r) => r.id}
+            rows={timetable}
+            columns={[
+              { key: "day", header: "Day", render: (r) => r.day_of_week },
+              { key: "time", header: "Slot", render: (r) => `${r.start_time} - ${r.end_time}` },
+              { key: "subj", header: "Subject", render: (r) => `${r.subject_code} (${r.subject_name})` },
+              { key: "room", header: "Location", render: (r) => `${r.classroom_code} (${r.building})` },
+            ]}
+          />
+        </div>
       )}
 
       {activeTab === "library" && library && (
         <div className="space-y-5">
+          {library.analytics && (
+            <div className="grid gap-3 sm:grid-cols-4">
+              {[
+                { label: "Library Titles", val: library.analytics.total_titles },
+                { label: "Copies Available", val: library.analytics.available_copies },
+                { label: "Active Loans", val: library.analytics.active_loans },
+                { label: "RFID Kiosk Scans", val: library.analytics.rfid_kiosk_scans },
+              ].map((stat) => (
+                <div key={stat.label} className="glass-card p-4">
+                  <p className="text-xs text-[var(--text-muted)]">{stat.label}</p>
+                  <p className="mt-1 text-xl font-extrabold">{stat.val}</p>
+                </div>
+              ))}
+            </div>
+          )}
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -542,6 +661,7 @@ export default function StudentPortalPage() {
             rows={library.books}
             columns={[
               { key: "title", header: "Title", render: (r) => `${r.title} — ${r.author}` },
+              { key: "rfid", header: "Book RFID Tag", render: (r) => <span className="font-mono text-xs">{r.rfid_tag_uid || "N/A"}</span> },
               { key: "cat", header: "Category", render: (r) => r.category },
               { key: "shelf", header: "Shelf", render: (r) => r.shelf_location },
               { key: "avail", header: "Available", render: (r) => `${r.available_copies}/${r.total_copies}` },
@@ -592,12 +712,24 @@ export default function StudentPortalPage() {
           )}
 
           <div className="glass-card p-6 space-y-3">
-            <h2 className="text-base font-bold">AI Research Paper Recommendations</h2>
+            <h2 className="text-base font-bold">Module 1: Personalized AI Research Recommendations</h2>
             {library.research_recommendations.map((p) => (
-              <div key={p.id} className="rounded-2xl bg-[var(--bg-lavender)]/55 p-4 text-sm">
-                <p className="font-bold">{p.title}</p>
+              <div key={p.id} className="rounded-2xl bg-[var(--bg-lavender)]/55 p-4 text-sm space-y-1">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="font-bold">{p.title}</p>
+                  {p.match_score !== undefined && (
+                    <span className="rounded-full bg-[#6D28D9] px-2.5 py-0.5 text-xs font-bold text-white">
+                      {p.match_score}% Match
+                    </span>
+                  )}
+                </div>
                 <p className="text-xs text-[var(--text-muted)]">{p.authors} &bull; {p.category}</p>
-                <p className="mt-1 text-xs">{p.abstract}</p>
+                <p className="text-xs">{p.abstract}</p>
+                {p.match_reason && (
+                  <p className="text-xs font-semibold text-[#6D28D9] dark:text-[#C4B5FD]">
+                    Why recommended: {p.match_reason}
+                  </p>
+                )}
               </div>
             ))}
           </div>

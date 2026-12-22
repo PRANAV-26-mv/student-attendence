@@ -1,22 +1,13 @@
 /**
- * Smart Campus Intelligence Platform (SCIP) - ESP32 Smart Classroom & RFID Node
+ * Smart Campus Intelligence Platform (SCIP) - ESP32 Unified Hardware Node
  *
- * Hardware:
- *  - ESP32 DevKit v1
- *  - MFRC522 RFID Reader (SPI)
- *  - HC-SR501 PIR Motion Sensor (Activity detection only - not headcount)
- *  - SSD1306 128x64 I2C OLED Display
- *  - Active Piezo Buzzer
- *  - Optional DHT22 Temperature/Humidity Sensor
- *
- * Features:
- *  - Real-time RFID UID scanning with server authentication (X-Device-ID + X-Device-Key)
- *  - Local OLED visual + Buzzer audio feedback for Granted / Duplicate / Blocked / Queued
- *  - LittleFS offline scan buffering when Wi-Fi or backend is unreachable
- *  - Automatic batch synchronization (/api/iot/rfid/sync-batch) upon reconnect
- *  - Periodic device health heartbeat (/api/iot/heartbeat)
- *  - PIR motion/activity telemetry (/api/iot/sensors/event)
- *  - Optional MQTT telemetry publishing
+ * Supports all 3 Hardware Modules:
+ *  - Module 1: Smart Digital Library & Research Recommendation System
+ *      (ESP32 + RC522 RFID Reader + Book/Student RFID Tags + OLED + Buzzer)
+ *  - Module 2: Student Progress, Faculty Interaction & Academic Communication Portal
+ *      (Shared ESP32 + RC522 RFID Reader + RFID Student ID Cards -> Laptop/PC Live Check-In)
+ *  - Module 3: Smart Academic Resource Planning & Timetable Management System
+ *      (ESP32 + PIR Motion Sensor + Green/Red/Amber LED Indicators + OLED Display)
  */
 
 #include <WiFi.h>
@@ -52,8 +43,11 @@ unsigned long lastHeartbeatMs = 0;
 unsigned long lastPirReportMs = 0;
 unsigned long lastOfflineSyncMs = 0;
 unsigned long lastScanMs = 0;
+unsigned long lastBtnPressMs = 0;
 String lastScannedUid = "";
 bool rfidHealthy = false;
+bool lastPirMotion = false;
+String currentNodeMode = SCIP_NODE_MODE;
 
 void beepSuccess() {
   digitalWrite(BUZZER_PIN, HIGH); delay(120);
@@ -74,12 +68,18 @@ void beepQueued() {
   digitalWrite(BUZZER_PIN, LOW);
 }
 
+void setStatusLeds(const String& ledState) {
+  digitalWrite(LED_GREEN_PIN, ledState == "available" ? HIGH : LOW);
+  digitalWrite(LED_RED_PIN, ledState == "occupied" ? HIGH : LOW);
+  digitalWrite(LED_AMBER_PIN, ledState == "idle_waste" ? HIGH : LOW);
+}
+
 void showOled(const String& line1, const String& line2, const String& line3 = "") {
   display.clearDisplay();
   display.setTextSize(1);
   display.setTextColor(SSD1306_WHITE);
   display.setCursor(0, 4);
-  display.println("SCIP Campus Node");
+  display.println("SCIP [" + currentNodeMode + "]");
   display.drawLine(0, 15, 127, 15, SSD1306_WHITE);
   display.setCursor(0, 22);
   display.println(line1);
@@ -186,7 +186,7 @@ void sendHeartbeat() {
   doc["pir_status"] = "online";
   doc["rssi"] = WiFi.RSSI();
   doc["uptime_seconds"] = millis() / 1000;
-  doc["firmware_version"] = "scip-esp32-1.0.0";
+  doc["firmware_version"] = "scip-esp32-2.0.0";
 
   String body;
   serializeJson(doc, body);
@@ -195,6 +195,8 @@ void sendHeartbeat() {
 }
 
 void sendPirEvent(bool motionDetected) {
+  // Immediate local LED feedback even before HTTP roundtrip
+  setStatusLeds(motionDetected ? "occupied" : "available");
   if (WiFi.status() != WL_CONNECTED) return;
 
   HTTPClient http;
@@ -208,35 +210,46 @@ void sendPirEvent(bool motionDetected) {
   doc["sensor_type"] = "pir_motion";
   doc["motion_detected"] = motionDetected;
   doc["activity_label"] = motionDetected ? "activity_detected" : "idle";
-  doc["note"] = "PIR detects motion/activity only, not headcount";
 
   String body;
   serializeJson(doc, body);
-  http.POST(body);
+  int httpCode = http.POST(body);
+  if (httpCode >= 200 && httpCode < 300) {
+    String resp = http.getString();
+    StaticJsonDocument<512> respDoc;
+    if (deserializeJson(respDoc, resp) == DeserializationError::Ok) {
+      String ledState = respDoc["led_state"] | (motionDetected ? "occupied" : "available");
+      String oled1 = respDoc["oled_line1"] | "Room Status";
+      String oled2 = respDoc["oled_line2"] | ledState;
+      setStatusLeds(ledState);
+      showOled(oled1, oled2);
+    }
+  }
   http.end();
 }
 
-void handleRfidScan(const String& cardUid) {
+void handleSharedRfidTap(const String& uid) {
   if (WiFi.status() != WL_CONNECTED) {
-    if (appendOfflineScan(cardUid)) {
+    if (appendOfflineScan(uid)) {
       beepQueued();
-      showOled("OFFLINE BUFFERED", cardUid, "Will auto-sync");
+      showOled("OFFLINE BUFFERED", uid, "Will auto-sync");
     } else {
       beepError();
-      showOled("STORAGE ERROR", cardUid);
+      showOled("STORAGE ERROR", uid);
     }
     return;
   }
 
   HTTPClient http;
-  String url = String(SCIP_API_BASE_URL) + "/api/iot/rfid/scan";
+  String url = String(SCIP_API_BASE_URL) + "/api/iot/shared/tap";
   http.begin(url);
   http.addHeader("Content-Type", "application/json");
   http.addHeader("X-Device-ID", SCIP_DEVICE_ID);
   http.addHeader("X-Device-Key", SCIP_DEVICE_KEY);
 
   StaticJsonDocument<256> reqDoc;
-  reqDoc["card_uid"] = cardUid;
+  reqDoc["uid"] = uid;
+  reqDoc["mode"] = currentNodeMode;
   reqDoc["scanned_at"] = getIsoTimestamp();
   String body;
   serializeJson(reqDoc, body);
@@ -244,36 +257,35 @@ void handleRfidScan(const String& cardUid) {
   int httpCode = http.POST(body);
   if (httpCode <= 0) {
     http.end();
-    appendOfflineScan(cardUid);
+    appendOfflineScan(uid);
     beepQueued();
-    showOled("SERVER UNREACHABLE", cardUid, "Buffered locally");
+    showOled("SERVER UNREACHABLE", uid, "Buffered locally");
     return;
   }
 
   String resp = http.getString();
   http.end();
 
-  StaticJsonDocument<512> respDoc;
+  StaticJsonDocument<768> respDoc;
   if (deserializeJson(respDoc, resp) != DeserializationError::Ok) {
     beepError();
-    showOled("INVALID RESPONSE", cardUid);
+    showOled("INVALID RESPONSE", uid);
     return;
   }
 
-  String status = respDoc["status"] | "error";
-  String message = respDoc["message"] | "Unknown response";
-  String studentName = respDoc["student_name"] | "";
+  String buzzer = respDoc["buzzer"] | "error";
+  String oled1 = respDoc["oled_line1"] | (respDoc["status"] | "OK");
+  String oled2 = respDoc["oled_line2"] | (respDoc["message"] | uid);
+  String modeLabel = respDoc["mode"] | currentNodeMode;
 
-  if (status == "recorded" || status == "ok") {
+  if (buzzer == "success") {
     beepSuccess();
-    showOled("ATTENDANCE OK", studentName.length() > 0 ? studentName : cardUid, message);
-  } else if (status == "duplicate") {
+  } else if (buzzer == "queued") {
     beepQueued();
-    showOled("ALREADY SCANNED", studentName.length() > 0 ? studentName : cardUid, message);
   } else {
     beepError();
-    showOled("ACCESS DENIED", cardUid, message);
   }
+  showOled(oled1, oled2, "Mode: " + modeLabel);
 }
 
 void connectWifi() {
@@ -286,17 +298,30 @@ void connectWifi() {
   }
   if (WiFi.status() == WL_CONNECTED) {
     configTime(0, 0, "pool.ntp.org", "time.nist.gov");
-    showOled("Wi-Fi Connected", WiFi.localIP().toString(), "Ready for RFID");
+    showOled("Wi-Fi Connected", WiFi.localIP().toString(), "Tap RFID or PIR");
   } else {
     showOled("Offline Mode", "Buffering enabled", "Ready for RFID");
   }
+}
+
+void cycleNodeMode() {
+  if (currentNodeMode == "auto") currentNodeMode = "library";
+  else if (currentNodeMode == "library") currentNodeMode = "progress";
+  else currentNodeMode = "auto";
+  beepQueued();
+  showOled("Mode Switched", "Active: " + currentNodeMode, "Tap RFID tag/card");
 }
 
 void setup() {
   Serial.begin(115200);
   pinMode(PIR_SENSOR_PIN, INPUT);
   pinMode(BUZZER_PIN, OUTPUT);
+  pinMode(LED_GREEN_PIN, OUTPUT);
+  pinMode(LED_RED_PIN, OUTPUT);
+  pinMode(LED_AMBER_PIN, OUTPUT);
+  pinMode(KIOSK_MODE_PIN, INPUT_PULLUP);
   digitalWrite(BUZZER_PIN, LOW);
+  setStatusLeds("available");
 
   Wire.begin(OLED_SDA_PIN, OLED_SCL_PIN);
   display.begin(SSD1306_SWITCHCAPVCC, 0x3C);
@@ -315,6 +340,11 @@ void setup() {
 void loop() {
   unsigned long now = millis();
 
+  if (digitalRead(KIOSK_MODE_PIN) == LOW && (now - lastBtnPressMs > 600)) {
+    lastBtnPressMs = now;
+    cycleNodeMode();
+  }
+
   if (now - lastHeartbeatMs >= HEARTBEAT_INTERVAL_MS) {
     lastHeartbeatMs = now;
     sendHeartbeat();
@@ -325,19 +355,21 @@ void loop() {
     syncOfflineQueue();
   }
 
-  // PIR Motion / Classroom Activity Detection (NOT headcount)
-  if (digitalRead(PIR_SENSOR_PIN) == HIGH && (now - lastPirReportMs >= PIR_COOLDOWN_MS)) {
+  // Module 3: PIR Motion / Classroom Resource Planning + LED Indicator updates
+  bool motionNow = (digitalRead(PIR_SENSOR_PIN) == HIGH);
+  if ((motionNow != lastPirMotion || motionNow) && (now - lastPirReportMs >= PIR_COOLDOWN_MS)) {
     lastPirReportMs = now;
-    sendPirEvent(true);
+    lastPirMotion = motionNow;
+    sendPirEvent(motionNow);
   }
 
-  // RFID Card Scan
+  // Module 1 & 2 Shared RC522 RFID Reader
   if (rfid.PICC_IsNewCardPresent() && rfid.PICC_ReadCardSerial()) {
     String uid = uidToHex(&rfid.uid);
     if (uid != lastScannedUid || (now - lastScanMs >= SCAN_DEBOUNCE_MS)) {
       lastScannedUid = uid;
       lastScanMs = now;
-      handleRfidScan(uid);
+      handleSharedRfidTap(uid);
     }
     rfid.PICC_HaltA();
     rfid.PCD_StopCrypto1();

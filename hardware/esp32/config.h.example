@@ -10,8 +10,14 @@
 #define SCIP_API_BASE_URL   "http://192.168.1.100:8000"
 
 // Unique registered ESP32 Device ID and provisioned Device API Key
-#define SCIP_DEVICE_ID      "ESP32-CS101-NODE01"
+#define SCIP_DEVICE_ID      "ESP32-SF101-01"
 #define SCIP_DEVICE_KEY     "replace-with-provisioned-device-secret-key"
+
+// Node Operating Mode:
+//   "auto"     -> Shared Module 1 + Module 2 RFID (books -> library; student ID -> attendance/progress)
+//   "library"  -> Module 1 Digital Library Kiosk
+//   "progress" -> Module 2 Student Progress & Faculty Desk Check-In
+#define SCIP_NODE_MODE      "auto"
 
 // Optional MQTT Broker configuration (set USE_MQTT 1 to enable)
 #define USE_MQTT            0
@@ -20,17 +26,27 @@
 #define MQTT_TOPIC_PREFIX   "scip/campus"
 
 // Hardware Pin Definitions (ESP32 DevKit v1)
+// Module 1 & 2 Shared RC522 RFID Reader (VSPI) + Buzzer
 #define RC522_SS_PIN        5     // SDA / SS
-#define RC522_RST_PIN       22    // RST
-#define PIR_SENSOR_PIN      27    // HC-SR501 OUT
+#define RC522_RST_PIN       17    // RST (avoids GPIO 19 SPI MISO conflict)
 #define BUZZER_PIN          25    // Active Buzzer +
-#define DHT_PIN             4     // Optional DHT22 Data pin
+
+// Module 1 & 3 Shared SSD1306 I2C OLED Display
 #define OLED_SDA_PIN        21    // I2C SDA
-#define OLED_SCL_PIN        19    // I2C SCL (moved from 22 so RC522 RST can use 22, or use 22/21 and RST=17)
+#define OLED_SCL_PIN        22    // I2C SCL
+
+// Module 3 PIR Motion Sensor & Room Status LED Indicators (with 220-ohm resistors)
+#define PIR_SENSOR_PIN      27    // HC-SR501 OUT
+#define LED_GREEN_PIN       26    // Room Available / Idle
+#define LED_RED_PIN         32    // Room Occupied (Motion Detected)
+#define LED_AMBER_PIN       33    // Idle Waste / Scheduled Empty Alert
+
+// Optional Physical Mode Switch Pushbutton (INPUT_PULLUP)
+#define KIOSK_MODE_PIN      14
 
 // Timing Intervals (ms)
-#define HEARTBEAT_INTERVAL_MS   30000
-#define PIR_COOLDOWN_MS         10000
-#define SCAN_DEBOUNCE_MS        3000
+#define HEARTBEAT_INTERVAL_MS    30000
+#define PIR_COOLDOWN_MS          10000
+#define SCAN_DEBOUNCE_MS         3000
 #define OFFLINE_SYNC_INTERVAL_MS 15000
-#define MAX_OFFLINE_QUEUE_LINES 200
+#define MAX_OFFLINE_QUEUE_LINES  200

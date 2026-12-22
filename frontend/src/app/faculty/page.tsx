@@ -138,6 +138,24 @@ export default function FacultyPortalPage() {
   const [directNotif, setDirectNotif] = useState({ title: "", message: "", audience: "students_and_admins" });
   const [aiQuestion, setAiQuestion] = useState("");
   const [aiChat, setAiChat] = useState<{ q: string; a: string; mode: string }[]>([]);
+  const [kioskCheckin, setKioskCheckin] = useState<{
+    student_code: string;
+    student_name: string;
+    attendance_percentage: number;
+    cgpa: number;
+    risk_level: string;
+    pending_assignments: number;
+    checked_in_at: string;
+  } | null>(null);
+  const [facMessages, setFacMessages] = useState<{
+    student_contacts: { user_id: number; full_name: string; student_code: string; email: string }[];
+    messages: { id: number; sender_name: string; recipient_name: string; message: string; is_mine: boolean; created_at: string }[];
+  } | null>(null);
+  const [msgStudentId, setMsgStudentId] = useState<number>(0);
+  const [msgText, setMsgText] = useState("");
+  const [resourcePlan, setResourcePlan] = useState<{
+    rooms: { id: number; room_code: string; building: string; led_state: string; pir_activity: string }[];
+  } | null>(null);
 
   const loadAll = useCallback(async () => {
     try {
@@ -147,7 +165,7 @@ export default function FacultyPortalPage() {
         return;
       }
       setUser(me);
-      const [d, rec, stu, asg, tt, ntc, twin] = await Promise.all([
+      const [d, rec, stu, asg, tt, ntc, twin, msgs, rp] = await Promise.all([
         apiFetch<FacultyDashboard>("/api/faculty/dashboard"),
         apiFetch<AttendanceRecordRow[]>("/api/faculty/attendance/records"),
         apiFetch<AuthorizedStudent[]>("/api/faculty/students"),
@@ -155,6 +173,8 @@ export default function FacultyPortalPage() {
         apiFetch<TimetableRow[]>("/api/faculty/timetable"),
         apiFetch<{ id: number; title: string; content: string; priority: string; created_at: string }[]>("/api/campus/notices"),
         apiFetch<{ rooms: { id: number; room_code: string; name: string }[] }>("/api/campus/digital-twin"),
+        apiFetch<typeof facMessages>("/api/faculty/messages"),
+        apiFetch<typeof resourcePlan>("/api/campus/resource-planning"),
       ]);
       setDash(d);
       setRecords(rec);
@@ -163,6 +183,11 @@ export default function FacultyPortalPage() {
       setTimetable(tt);
       setNotices(ntc);
       setRooms(twin.rooms);
+      setFacMessages(msgs);
+      setResourcePlan(rp);
+      if (msgs?.student_contacts[0]) {
+        setMsgStudentId((prev) => prev || msgs.student_contacts[0].user_id);
+      }
       if (d.assigned_subjects[0]) {
         setSessSubjectId((prev) => prev || d.assigned_subjects[0].id);
         setAssignForm((f) => ({ ...f, subject_id: f.subject_id || d.assigned_subjects[0].id }));
@@ -264,6 +289,18 @@ export default function FacultyPortalPage() {
     await loadAll();
   };
 
+  const handleSendStudentMessage = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!msgStudentId || !msgText.trim()) return;
+    await apiFetch("/api/faculty/messages", {
+      method: "POST",
+      body: JSON.stringify({ recipient_user_id: msgStudentId, message: msgText }),
+    });
+    setMsgText("");
+    setStatusMsg("Message sent to student.");
+    await loadAll();
+  };
+
   if (!user || !dash) {
     return (
       <div className="flex min-h-screen items-center justify-center text-sm font-semibold text-[var(--text-muted)]">
@@ -275,13 +312,20 @@ export default function FacultyPortalPage() {
   const tabs: NavTab[] = [
     { id: "overview", label: "Faculty Overview", icon: <LayoutDashboard className="h-4 w-4" aria-hidden="true" /> },
     { id: "attendance", label: "Live Attendance", icon: <FileCheck2 className="h-4 w-4" aria-hidden="true" /> },
-    { id: "students", label: "Student Intelligence", icon: <Users className="h-4 w-4" aria-hidden="true" /> },
+    { id: "students", label: "M2: Student Progress", icon: <Users className="h-4 w-4" aria-hidden="true" /> },
     { id: "assignments", label: "Assignments", icon: <ClipboardList className="h-4 w-4" aria-hidden="true" /> },
-    { id: "notices", label: "Notices & Comms", icon: <Bell className="h-4 w-4" aria-hidden="true" /> },
-    { id: "timetable", label: "Timetable & Rooms", icon: <CalendarClock className="h-4 w-4" aria-hidden="true" /> },
+    { id: "notices", label: "M2: Comms & Notices", icon: <Bell className="h-4 w-4" aria-hidden="true" /> },
+    { id: "timetable", label: "M3: Timetable & Rooms", icon: <CalendarClock className="h-4 w-4" aria-hidden="true" /> },
     { id: "twin", label: "Classroom Activity", icon: <Building2 className="h-4 w-4" aria-hidden="true" /> },
     { id: "assistant", label: "AI Teaching Assistant", icon: <Bot className="h-4 w-4" aria-hidden="true" /> },
   ];
+
+  const handleRealtime = (ev: { type: string; data: Record<string, unknown> }) => {
+    if (ev.type === "student.kiosk_checkin") {
+      setKioskCheckin(ev.data as typeof kioskCheckin);
+    }
+    void loadAll();
+  };
 
   return (
     <PortalShell
@@ -291,7 +335,7 @@ export default function FacultyPortalPage() {
       tabs={tabs}
       activeTab={activeTab}
       onTabChange={setActiveTab}
-      onRealtimeEvent={() => loadAll()}
+      onRealtimeEvent={handleRealtime}
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-extrabold tracking-tight">
@@ -307,6 +351,27 @@ export default function FacultyPortalPage() {
 
       {activeTab === "overview" && (
         <div className="space-y-6">
+          {kioskCheckin && (
+            <div role="status" className="glass-card border-l-4 border-l-[#8B5CF6] p-5 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-extrabold uppercase text-[#6D28D9] dark:text-[#C4B5FD]">
+                  Module 2: Shared ESP32 RFID Student ID Check-In
+                </p>
+                <span className="text-xs text-[var(--text-muted)]">
+                  {new Date(kioskCheckin.checked_in_at).toLocaleTimeString()}
+                </span>
+              </div>
+              <p className="text-base font-extrabold">
+                {kioskCheckin.student_name} ({kioskCheckin.student_code})
+              </p>
+              <p className="text-xs text-[var(--text-muted)]">
+                Attendance: <span className="font-bold">{kioskCheckin.attendance_percentage}%</span> &bull; CGPA:{" "}
+                <span className="font-bold">{kioskCheckin.cgpa}</span> &bull; Pending Assignments:{" "}
+                <span className="font-bold">{kioskCheckin.pending_assignments}</span> &bull; Risk:{" "}
+                <span className="font-bold uppercase">{kioskCheckin.risk_level}</span>
+              </p>
+            </div>
+          )}
           <div className="glass-card p-6 grid gap-4 md:grid-cols-4">
             <div>
               <p className="text-xs text-[var(--text-muted)]">Faculty Profile</p>
@@ -593,6 +658,44 @@ export default function FacultyPortalPage() {
 
       {activeTab === "notices" && (
         <div className="space-y-5">
+          <div className="glass-card p-6 space-y-4">
+            <h2 className="text-base font-bold">Module 2: Direct Faculty &harr; Student Academic Chat</h2>
+            <div className="max-h-60 space-y-2 overflow-y-auto rounded-2xl bg-[var(--bg-secondary)]/70 p-4">
+              {!facMessages || facMessages.messages.length === 0 ? (
+                <p className="text-xs text-[var(--text-muted)]">No direct student messages yet.</p>
+              ) : (
+                facMessages.messages.map((m) => (
+                  <div key={m.id} className={`rounded-xl p-3 text-xs ${m.is_mine ? "bg-[#8B5CF6]/15 ml-6" : "bg-[var(--bg-glass)] mr-6"}`}>
+                    <p className="font-bold">{m.is_mine ? "You" : m.sender_name} &rarr; {m.recipient_name}</p>
+                    <p className="mt-0.5">{m.message}</p>
+                  </div>
+                ))
+              )}
+            </div>
+            <form onSubmit={handleSendStudentMessage} className="grid gap-2 sm:grid-cols-4">
+              <select
+                aria-label="Select student"
+                className="scip-input"
+                value={msgStudentId}
+                onChange={(e) => setMsgStudentId(Number(e.target.value))}
+              >
+                {(facMessages?.student_contacts || []).map((sc) => (
+                  <option key={sc.user_id} value={sc.user_id}>{sc.full_name} ({sc.student_code})</option>
+                ))}
+              </select>
+              <input
+                required
+                placeholder="Write feedback or schedule an academic check-in..."
+                className="scip-input sm:col-span-2"
+                value={msgText}
+                onChange={(e) => setMsgText(e.target.value)}
+              />
+              <button type="submit" className="min-h-12 rounded-xl bg-[#6D28D9] text-sm font-bold text-white">
+                Send Reply
+              </button>
+            </form>
+          </div>
+
           <form onSubmit={handleSendDirectNotif} className="glass-card p-6 space-y-3">
             <h2 className="text-base font-bold">Send Direct Notification (Student / Admin Portal)</h2>
             <div className="grid gap-3 md:grid-cols-3">
@@ -658,18 +761,45 @@ export default function FacultyPortalPage() {
       )}
 
       {activeTab === "timetable" && (
-        <DataTable
-          caption="Faculty weekly teaching schedule"
-          rowKey={(r) => r.id}
-          rows={timetable}
-          columns={[
-            { key: "day", header: "Day", render: (r) => r.day_of_week },
-            { key: "time", header: "Time", render: (r) => `${r.start_time} - ${r.end_time}` },
-            { key: "subj", header: "Subject", render: (r) => `${r.subject_code} (${r.subject_name})` },
-            { key: "room", header: "Classroom", render: (r) => r.classroom_code },
-            { key: "type", header: "Type", render: (r) => r.session_type },
-          ]}
-        />
+        <div className="space-y-5">
+          {resourcePlan && (
+            <div className="glass-card p-5 space-y-3">
+              <h2 className="text-base font-bold">Module 3: PIR &amp; LED Classroom Availability</h2>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+                {resourcePlan.rooms.map((rm) => (
+                  <div key={rm.id} className="rounded-2xl border border-[var(--border-glass)] bg-[var(--bg-secondary)]/65 p-3 text-xs space-y-1">
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold">{rm.room_code}</span>
+                      <span
+                        className={`inline-block h-3 w-3 rounded-full ${
+                          rm.led_state === "occupied"
+                            ? "bg-[#EF4444]"
+                            : rm.led_state === "idle_waste"
+                            ? "bg-[#F59E0B]"
+                            : "bg-[#10B981]"
+                        }`}
+                      />
+                    </div>
+                    <p className="text-[var(--text-muted)]">{rm.building}</p>
+                    <p className="font-semibold capitalize">LED: {rm.led_state.replace("_", " ")}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+          <DataTable
+            caption="Faculty weekly teaching schedule"
+            rowKey={(r) => r.id}
+            rows={timetable}
+            columns={[
+              { key: "day", header: "Day", render: (r) => r.day_of_week },
+              { key: "time", header: "Time", render: (r) => `${r.start_time} - ${r.end_time}` },
+              { key: "subj", header: "Subject", render: (r) => `${r.subject_code} (${r.subject_name})` },
+              { key: "room", header: "Classroom", render: (r) => r.classroom_code },
+              { key: "type", header: "Type", render: (r) => r.session_type },
+            ]}
+          />
+        </div>
       )}
 
       {activeTab === "twin" && <DigitalTwinPanel />}

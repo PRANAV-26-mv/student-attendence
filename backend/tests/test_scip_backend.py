@@ -190,7 +190,54 @@ async def test_iot_rfid_attendance_offline_sync_and_pir(test_env):
         )
         assert pir.status_code == 200
         assert pir.json()["activity_label"] == "activity_detected"
+        assert pir.json()["led_state"] == "occupied"
+        assert "oled_line1" in pir.json()
         assert "not exact headcount" in pir.json()["measurement_note"].lower()
+
+        # Module 3: Idle PIR in active session triggers idle_waste amber LED
+        pir_idle = await client.post(
+            "/api/iot/sensors/event",
+            json={"sensor_type": "pir_motion", "motion_detected": False},
+            headers=headers,
+        )
+        assert pir_idle.status_code == 200
+        assert pir_idle.json()["led_state"] == "idle_waste"
+
+        # Module 1: ESP32 Library Kiosk RFID Student Card Pairing + Book Tag Borrow/Return
+        pair = await client.post(
+            "/api/iot/library/scan",
+            json={"tag_uid": "A1:B2:C3:D4"},
+            headers=headers,
+        )
+        assert pair.status_code == 200
+        assert pair.json()["status"] == "student_paired"
+
+        lib_borrow = await client.post(
+            "/api/iot/shared/tap",
+            json={"uid": "BK:10:01:AA", "mode": "library"},
+            headers=headers,
+        )
+        assert lib_borrow.status_code == 200
+        assert lib_borrow.json()["status"] == "borrowed"
+        assert lib_borrow.json()["buzzer"] == "success"
+
+        lib_return = await client.post(
+            "/api/iot/shared/tap",
+            json={"uid": "BK:10:01:AA", "mode": "library"},
+            headers=headers,
+        )
+        assert lib_return.status_code == 200
+        assert lib_return.json()["status"] == "returned"
+
+        # Module 2: Shared ESP32 RFID Student ID Card Check-In in Progress Mode
+        checkin = await client.post(
+            "/api/iot/shared/tap",
+            json={"uid": "A1:B2:C3:D4", "mode": "progress"},
+            headers=headers,
+        )
+        assert checkin.status_code == 200
+        assert checkin.json()["status"] == "checked_in"
+        assert "student_progress" in checkin.json()
 
         # 3. Duplicate scan prevention on already-present student (A1:B2:C3:D4 in live session)
         dup = await client.post("/api/iot/rfid/scan", json={"card_uid": "A1:B2:C3:D4"}, headers=headers)
@@ -295,7 +342,26 @@ async def test_timetable_library_audit_pdf_and_simulator(test_env):
         r_stu = await _login(stu_client, "student", stu_acc["email"], stu_acc["password"])
         csrf_s = r_stu.json()["csrf_token"]
         lib = (await stu_client.get("/api/student/library")).json()
+        assert lib["analytics"]["total_titles"] >= 3
+        assert len(lib["research_recommendations"]) >= 1
+        assert "match_score" in lib["research_recommendations"][0]
+        assert "match_reason" in lib["research_recommendations"][0]
         book_id = lib["books"][0]["id"]
+
+        # Module 2: Student <-> Faculty direct messaging
+        stu_msgs = (await stu_client.get("/api/student/messages")).json()
+        fac_user_id = stu_msgs["faculty_contacts"][0]["user_id"]
+        send_msg = await stu_client.post(
+            "/api/student/messages",
+            json={"recipient_user_id": fac_user_id, "message": "Hello, requesting office hours for CS301."},
+            headers={"X-CSRF-Token": csrf_s},
+        )
+        assert send_msg.status_code == 200
+
+        # Module 3: Resource planning endpoint
+        rp = (await stu_client.get("/api/campus/resource-planning")).json()
+        assert len(rp["rooms"]) >= 5
+        assert all("led_state" in rm for rm in rp["rooms"])
 
         borrow = await stu_client.post(
             "/api/student/library/borrow",

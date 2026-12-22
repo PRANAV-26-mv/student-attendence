@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
 from app.core.deps import require_roles
 from app.models import (
+    AcademicMessage,
     AcademicNotice,
     AcademicResult,
     Assignment,
@@ -25,6 +26,7 @@ from app.models import (
 )
 from app.services.realtime import realtime_hub
 from app.schemas import (
+    AcademicMessageCreate,
     AcademicResultCreate,
     AssignmentCreate,
     AssistantQueryRequest,
@@ -570,3 +572,99 @@ async def faculty_attendance_pdf(
         media_type="application/pdf",
         headers={"Content-Disposition": 'attachment; filename="faculty-attendance-report.pdf"'},
     )
+
+
+@router.get("/messages")
+async def faculty_messages(
+    user: User = Depends(require_roles("faculty")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Module 2: Faculty <-> Student academic communication inbox & authorized student contacts."""
+    fac = await _get_faculty_profile(db, user)
+    subj_ids = await _authorized_subject_ids(db, fac.id)
+    subjects = (
+        (await db.execute(select(Subject).where(Subject.id.in_(subj_ids)))).scalars().all()
+        if subj_ids
+        else []
+    )
+    subj_map = {s.id: s for s in subjects}
+    course_ids = {s.course_id for s in subjects}
+    stu_rows = (
+        (
+            await db.execute(
+                select(Student, User)
+                .join(User, Student.user_id == User.id)
+                .where(Student.course_id.in_(course_ids))
+            )
+        ).all()
+        if course_ids
+        else []
+    )
+
+    msgs = (
+        await db.execute(
+            select(AcademicMessage)
+            .where(
+                (AcademicMessage.sender_user_id == user.id)
+                | (AcademicMessage.recipient_user_id == user.id)
+            )
+            .order_by(AcademicMessage.created_at.asc())
+        )
+    ).scalars().all()
+    users_map = {u.id: u for u in (await db.execute(select(User))).scalars().all()}
+
+    return {
+        "student_contacts": [
+            {"user_id": su.id, "full_name": su.full_name, "student_code": s.student_code, "email": su.email}
+            for s, su in stu_rows
+        ],
+        "messages": [
+            {
+                "id": m.id,
+                "sender_user_id": m.sender_user_id,
+                "sender_name": users_map[m.sender_user_id].full_name if m.sender_user_id in users_map else "",
+                "recipient_user_id": m.recipient_user_id,
+                "recipient_name": users_map[m.recipient_user_id].full_name if m.recipient_user_id in users_map else "",
+                "subject_code": subj_map[m.subject_id].code if m.subject_id in subj_map else None,
+                "message": m.message,
+                "is_mine": m.sender_user_id == user.id,
+                "created_at": m.created_at.isoformat(),
+            }
+            for m in msgs
+        ],
+    }
+
+
+@router.post("/messages")
+async def faculty_send_message(
+    payload: AcademicMessageCreate,
+    user: User = Depends(require_roles("faculty")),
+    db: AsyncSession = Depends(get_db),
+):
+    await _get_faculty_profile(db, user)
+    recipient = (await db.execute(select(User).where(User.id == payload.recipient_user_id))).scalar_one_or_none()
+    if not recipient or not recipient.is_active:
+        raise HTTPException(status_code=404, detail="Student recipient not found.")
+
+    msg = AcademicMessage(
+        sender_user_id=user.id,
+        recipient_user_id=recipient.id,
+        subject_id=payload.subject_id,
+        message=payload.message.strip(),
+    )
+    db.add(msg)
+    db.add(
+        Notification(
+            user_id=recipient.id,
+            title=f"Faculty Message from {user.full_name}",
+            message=payload.message.strip()[:160],
+            category="general",
+            is_essential=False,
+        )
+    )
+    await db.commit()
+    await realtime_hub.broadcast(
+        "communication.message",
+        {"sender_user_id": user.id, "recipient_user_id": recipient.id, "sender_name": user.full_name},
+    )
+    return {"id": msg.id, "status": "sent"}

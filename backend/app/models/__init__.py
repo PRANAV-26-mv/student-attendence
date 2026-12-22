@@ -30,6 +30,7 @@ from app.models.iot_attendance import (
     StudentRfidCard,
 )
 from app.models.library_campus import (
+    AcademicMessage,
     AcademicNotice,
     AuditLog,
     Badge,
@@ -50,6 +51,7 @@ from app.models.library_campus import (
 )
 
 __all__ = [
+    "AcademicMessage",
     "Role",
     "Permission",
     "RolePermission",

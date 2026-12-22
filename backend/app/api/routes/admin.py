@@ -25,6 +25,7 @@ from app.models import (
     Faculty,
     FacultySubjectAssignment,
     LibraryBook,
+    LibraryTransaction,
     Notification,
     NotificationPreference,
     Permission,
@@ -56,6 +57,7 @@ from app.schemas import (
 )
 from app.services.attendance_service import correct_attendance_record
 from app.services.audit_service import record_audit_log, verify_audit_chain
+from app.services.library_service import get_library_analytics
 from app.services.pdf_service import generate_attendance_report_pdf
 from app.services.timetable_service import (
     check_timetable_conflicts,
@@ -775,15 +777,103 @@ async def create_timetable_slot(payload: TimetableCreate, db: AsyncSession = Dep
     return {"id": slot.id, "status": "scheduled"}
 
 
+@router.get("/timetables")
+async def list_all_timetables(db: AsyncSession = Depends(get_db)):
+    rows = (
+        await db.execute(
+            select(Timetable, Subject, Classroom, Faculty, User)
+            .join(Subject, Timetable.subject_id == Subject.id)
+            .join(Classroom, Timetable.classroom_id == Classroom.id)
+            .join(Faculty, Timetable.faculty_id == Faculty.id)
+            .join(User, Faculty.user_id == User.id)
+        )
+    ).all()
+    return [
+        {
+            "id": t.id,
+            "day_of_week": t.day_of_week,
+            "start_time": t.start_time,
+            "end_time": t.end_time,
+            "session_type": t.session_type,
+            "subject_id": s.id,
+            "subject_code": s.code,
+            "subject_name": s.name,
+            "classroom_id": c.id,
+            "classroom_code": c.room_code,
+            "building": c.building,
+            "faculty_id": f.id,
+            "faculty_name": u.full_name,
+        }
+        for t, s, c, f, u in rows
+    ]
+
+
+@router.delete("/timetables/{slot_id}")
+async def delete_timetable_slot(slot_id: int, db: AsyncSession = Depends(get_db)):
+    slot = (await db.execute(select(Timetable).where(Timetable.id == slot_id))).scalar_one_or_none()
+    if not slot:
+        raise HTTPException(status_code=404, detail="Timetable slot not found.")
+    await db.delete(slot)
+    await db.commit()
+    return {"status": "deleted"}
+
+
 @router.post("/timetables/auto-generate/{semester_id}")
 async def auto_generate_timetable(semester_id: int, db: AsyncSession = Depends(get_db)):
     return await generate_conflict_free_timetable(db, semester_id=semester_id)
 
 
+@router.get("/library")
+async def admin_library_overview(db: AsyncSession = Depends(get_db)):
+    books = (await db.execute(select(LibraryBook).order_by(LibraryBook.id.asc()))).scalars().all()
+    txs = (await db.execute(select(LibraryTransaction).order_by(desc(LibraryTransaction.borrowed_at)).limit(50))).scalars().all()
+    analytics = await get_library_analytics(db)
+    book_map = {b.id: b for b in books}
+    students = {
+        s.id: (s, u)
+        for s, u in (await db.execute(select(Student, User).join(User, Student.user_id == User.id))).all()
+    }
+    return {
+        "analytics": analytics,
+        "books": [
+            {
+                "id": b.id,
+                "isbn": b.isbn,
+                "rfid_tag_uid": b.rfid_tag_uid,
+                "title": b.title,
+                "author": b.author,
+                "category": b.category,
+                "shelf_location": b.shelf_location,
+                "total_copies": b.total_copies,
+                "available_copies": b.available_copies,
+            }
+            for b in books
+        ],
+        "transactions": [
+            {
+                "id": tx.id,
+                "book_title": book_map[tx.book_id].title if tx.book_id in book_map else "",
+                "student_code": students[tx.student_id][0].student_code if tx.student_id in students else "",
+                "student_name": students[tx.student_id][1].full_name if tx.student_id in students else "",
+                "status": tx.status,
+                "borrowed_at": tx.borrowed_at.isoformat(),
+                "due_at": tx.due_at.isoformat(),
+            }
+            for tx in txs
+        ],
+    }
+
+
 @router.post("/library/books")
 async def add_library_book(payload: LibraryBookCreate, db: AsyncSession = Depends(get_db)):
+    tag = payload.rfid_tag_uid.strip().upper() if payload.rfid_tag_uid else None
+    if tag:
+        existing_tag = (await db.execute(select(LibraryBook).where(LibraryBook.rfid_tag_uid == tag))).scalar_one_or_none()
+        if existing_tag:
+            raise HTTPException(status_code=400, detail="RFID book tag UID already registered.")
     book = LibraryBook(
         isbn=payload.isbn,
+        rfid_tag_uid=tag,
         title=payload.title,
         author=payload.author,
         category=payload.category,
@@ -794,7 +884,7 @@ async def add_library_book(payload: LibraryBookCreate, db: AsyncSession = Depend
     )
     db.add(book)
     await db.commit()
-    return {"id": book.id, "title": book.title}
+    return {"id": book.id, "title": book.title, "rfid_tag_uid": book.rfid_tag_uid}
 
 
 @router.get("/system/audit-logs")

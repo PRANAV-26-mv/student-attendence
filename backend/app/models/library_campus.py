@@ -23,6 +23,7 @@ class LibraryBook(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     isbn: Mapped[str] = mapped_column(String(32), unique=True, nullable=False, index=True)
+    rfid_tag_uid: Mapped[str | None] = mapped_column(String(64), unique=True, nullable=True, index=True)
     title: Mapped[str] = mapped_column(String(220), nullable=False, index=True)
     author: Mapped[str] = mapped_column(String(160), nullable=False)
     category: Mapped[str] = mapped_column(String(80), nullable=False, index=True)
@@ -233,3 +234,16 @@ class SystemSetting(Base):
     key: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
     value: Mapped[str] = mapped_column(Text, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+
+class AcademicMessage(Base):
+    __tablename__ = "academic_messages"
+    __table_args__ = (Index("ix_acad_msg_participants", "sender_user_id", "recipient_user_id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    sender_user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    recipient_user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    subject_id: Mapped[int | None] = mapped_column(ForeignKey("subjects.id", ondelete="SET NULL"), nullable=True)
+    message: Mapped[str] = mapped_column(Text, nullable=False)
+    is_read: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)

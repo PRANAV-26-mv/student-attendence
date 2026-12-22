@@ -5,6 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import generate_device_api_key, hash_api_key, hash_password
 from app.models import (
+    AcademicMessage,
     AcademicNotice,
     AcademicResult,
     Assignment,
@@ -292,11 +293,12 @@ async def seed_demo_data(
 
     # Digital Library & Research
     db.add_all([
-        LibraryBook(isbn="978-0134685991", title="Designing Data-Intensive Applications", author="Martin Kleppmann", category="Distributed Systems", shelf_location="Digital Library - Stack A-12", total_copies=5, available_copies=4, description="Foundations of reliable, scalable, maintainable systems.", is_demo_data=True),
-        LibraryBook(isbn="978-1492032649", title="Hands-On Machine Learning", author="Aurelien Geron", category="Artificial Intelligence", shelf_location="Digital Library - Stack B-04", total_copies=6, available_copies=5, description="Scikit-Learn, Keras, and TensorFlow workflows.", is_demo_data=True),
-        LibraryBook(isbn="978-1789958034", title="ESP32 IoT Engineering Handbook", author="Neil Kolban", category="IoT & Embedded", shelf_location="Digital Library - Stack C-08", total_copies=4, available_copies=3, description="SPI, I2C, Wi-Fi, and MQTT design patterns for ESP32.", is_demo_data=True),
+        LibraryBook(isbn="978-0134685991", rfid_tag_uid="BK:10:01:AA", title="Designing Data-Intensive Applications", author="Martin Kleppmann", category="Distributed Systems", shelf_location="Digital Library - Stack A-12", total_copies=5, available_copies=4, description="Foundations of reliable, scalable, maintainable systems.", is_demo_data=True),
+        LibraryBook(isbn="978-1492032649", rfid_tag_uid="BK:10:02:BB", title="Hands-On Machine Learning", author="Aurelien Geron", category="Artificial Intelligence", shelf_location="Digital Library - Stack B-04", total_copies=6, available_copies=5, description="Scikit-Learn, Keras, and TensorFlow workflows.", is_demo_data=True),
+        LibraryBook(isbn="978-1789958034", rfid_tag_uid="BK:10:03:CC", title="ESP32 IoT Engineering Handbook", author="Neil Kolban", category="IoT & Embedded", shelf_location="Digital Library - Stack C-08", total_copies=4, available_copies=3, description="SPI, I2C, Wi-Fi, and MQTT design patterns for ESP32.", is_demo_data=True),
         ResearchResource(title="Low-Power Edge RFID & PIR Fusion for Smart Campuses", authors="Vance et al.", category="IoT & Embedded", tags="esp32,rfid,pir,energy", abstract="Demonstrates 38% HVAC idle energy savings using PIR activity signals.", url="https://arxiv.org/abs/2501.00123", published_year=2025, is_demo_data=True),
         ResearchResource(title="Explainable Student Retention Analytics Using Attendance Trajectories", authors="Mehta & Rao", category="Educational AI", tags="ai,attendance,explainable,learning", abstract="Interpretable gradient features predict attendance shortages 3 weeks early.", url="https://arxiv.org/abs/2502.04412", published_year=2025, is_demo_data=True),
+        ResearchResource(title="Distributed Ledger Consensus for Academic Credential & Attendance Verification", authors="Kleppmann & Lin", category="Distributed Systems", tags="distributed,database,sha256,ledger,systems", abstract="Tamper-evident hash-chained records for high-integrity university systems.", url="https://arxiv.org/abs/2503.01980", published_year=2025, is_demo_data=True),
     ])
 
     # Lab Assets, Sensors, Energy, Badges, Notices, Lost & Found, Queue
@@ -331,6 +333,10 @@ async def seed_demo_data(
         Notification(user_id=u_stu2.id, title="Attendance Advisory", message="Your CS301 attendance is currently below 75% in demonstration data.", category="attendance", is_essential=True),
         Notification(user_id=u_fac1.id, title="Attendance Shortage Alert", message="1 student (Rohan Kapoor) is currently below 75% attendance in CS301.", category="attendance", is_essential=True),
         Notification(user_id=u_fac1.id, title="ESP32 Node Offline Notice", message="AS Block 102 PIR Node (ESP32-AS102-01) is currently offline.", category="device", is_essential=False),
+    ])
+    db.add_all([
+        AcademicMessage(sender_user_id=u_fac1.id, recipient_user_id=u_stu1.id, subject_id=subj_iot.id, message="Great progress on your ESP32 SPI architecture draft! Feel free to tap your RFID card at my office kiosk if you want to review lab results."),
+        AcademicMessage(sender_user_id=u_stu1.id, recipient_user_id=u_fac1.id, subject_id=subj_iot.id, message="Thank you Dr. Vance! I also borrowed the ESP32 IoT Engineering Handbook from the Digital Library."),
     ])
     db.add(SystemSetting(key="demo_mode_notice", value="Campus layout configured with Sunflower, Mechanical, AS, IB blocks & Digital Library."))
 

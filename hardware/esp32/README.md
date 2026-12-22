@@ -1,52 +1,44 @@
-# SCIP ESP32 Smart Classroom & RFID Hardware Guide
+# SCIP ESP32 Hardware Integration Guide (Modules 1, 2 & 3)
 
-## 1. Bill of Materials
-- **ESP32 DevKit v1** (Wi-Fi + SPI + I2C + GPIO)
-- **MFRC522 13.56MHz RFID Reader** + MIFARE Classic 1K / NTAG cards
-- **SSD1306 0.96" I2C OLED Display** (128x64, 3.3V)
-- **HC-SR501 PIR Motion Sensor** (for classroom *activity detection*, not headcount)
-- **Active Piezo Buzzer** (3.3V-5V)
-- **Optional**: DHT22 (Temperature & Humidity), BH1750 (Ambient Light I2C)
-- **Power**: Regulated 5V 2A USB-C / buck converter supply
+## 1. Hardware Modules Mapping
+- **Module 1 — Smart Digital Library & Research Recommendation System**: ESP32, RC522 RFID Reader, RFID Book Tags & Student Cards, SSD1306 OLED Display, Active Buzzer (`/api/iot/library/scan` or `/api/iot/shared/tap`).
+- **Module 2 — Student Progress, Faculty Interaction & Academic Communication Portal**: Laptop/PC Web Portal + Shared ESP32 & RC522 RFID Reader + RFID Student ID Cards (`/api/iot/shared/tap` -> WebSocket `student.kiosk_checkin`).
+- **Module 3 — Smart Academic Resource Planning & Timetable Management System**: ESP32, HC-SR501 PIR Motion Sensor, Green/Red/Amber LED Indicators, SSD1306 OLED Display (`/api/iot/sensors/event`).
 
-## 2. Pinout & Wiring Table
+## 2. Pinout & Wiring Table (ESP32 DevKit v1)
 
-| Peripheral | Pin | ESP32 GPIO | Notes |
-|---|---|---|---|
-| **RC522** | SDA (SS) | GPIO 5 | SPI Chip Select |
-| **RC522** | SCK | GPIO 18 | SPI Clock |
-| **RC522** | MOSI | GPIO 23 | SPI MOSI |
-| **RC522** | MISO | GPIO 19 (or remap OLED SCL to 17) | Note: If using default SPI MISO on GPIO 19, move OLED SCL to GPIO 22 and RC522 RST to GPIO 17! |
-| **RC522** | RST | GPIO 17 (recommended) / 22 | Reset |
-| **RC522** | 3.3V / GND | 3.3V / GND | **Do NOT connect RC522 to 5V** |
-| **OLED SSD1306** | SDA | GPIO 21 | I2C Data |
-| **OLED SSD1306** | SCL | GPIO 22 | I2C Clock |
-| **OLED SSD1306** | VCC / GND | 3.3V / GND | 0x3C I2C address |
-| **PIR HC-SR501** | OUT | GPIO 27 | Digital motion high (3.3V logic) |
-| **PIR HC-SR501** | VCC / GND | 5V (VIN) / GND | 5V power recommended |
-| **Active Buzzer** | + / - | GPIO 25 / GND | Short/triple/double tone feedback |
-
-> **Important Wiring Note**: Standard ESP32 VSPI uses `MOSI=23, MISO=19, SCK=18, SS=5`. Connect OLED `SCL` to `GPIO 22`, OLED `SDA` to `GPIO 21`, and RC522 `RST` to `GPIO 17` to avoid any pin conflict on `GPIO 19`.
+| Peripheral | Pin | ESP32 GPIO | Module | Notes |
+|---|---|---|---|---|
+| **RC522** | SDA (SS) | GPIO 5 | 1 & 2 (Shared) | SPI Chip Select |
+| **RC522** | SCK | GPIO 18 | 1 & 2 (Shared) | SPI Clock |
+| **RC522** | MOSI | GPIO 23 | 1 & 2 (Shared) | SPI MOSI |
+| **RC522** | MISO | GPIO 19 | 1 & 2 (Shared) | SPI MISO |
+| **RC522** | RST | GPIO 17 | 1 & 2 (Shared) | Reset |
+| **RC522** | 3.3V / GND | 3.3V / GND | 1 & 2 (Shared) | **Do NOT connect RC522 to 5V** |
+| **OLED SSD1306** | SDA / SCL | GPIO 21 / 22 | 1 & 3 | I2C (`0x3C`) |
+| **Active Buzzer** | + / - | GPIO 25 / GND | 1 & 2 | Short/double/triple feedback tones |
+| **PIR HC-SR501** | OUT | GPIO 27 | 3 | Motion/activity detection only (not headcount) |
+| **Green LED** | Anode (+ 220Ω) | GPIO 26 | 3 | `available` (Room Free) |
+| **Red LED** | Anode (+ 220Ω) | GPIO 32 | 3 | `occupied` (PIR Motion Detected) |
+| **Amber LED** | Anode (+ 220Ω) | GPIO 33 | 3 | `idle_waste` (Scheduled/Active with No Motion) |
+| **Mode Button** | Signal | GPIO 14 | 1 & 2 | Optional pushbutton (`INPUT_PULLUP`) to cycle `auto` / `library` / `progress` |
 
 ## 3. Connection Diagram
 
 ```mermaid
 flowchart LR
     ESP32["ESP32 DevKit v1"]
-    RC522["MFRC522 RFID Reader (3.3V SPI)"]
-    OLED["SSD1306 OLED (I2C 0x3C)"]
-    PIR["HC-SR501 PIR Motion Sensor"]
-    BUZ["Active Piezo Buzzer"]
-    API["SCIP FastAPI Backend (HTTPS / MQTT)"]
+    RC522["MFRC522 RFID Reader (Modules 1 & 2 Shared)"]
+    OLED["SSD1306 OLED (Modules 1 & 3)"]
+    BUZ["Active Buzzer (Module 1)"]
+    PIR["HC-SR501 PIR Sensor (Module 3)"]
+    LEDS["Green/Red/Amber LEDs (Module 3)"]
+    API["SCIP FastAPI Backend + WebSocket -> Laptop/PC Portals"]
 
-    RC522 <-->|"SDA=5, SCK=18, MOSI=23, MISO=19, RST=17"| ESP32
-    OLED <-->|"SDA=21, SCL=22"| ESP32
-    PIR -->|"OUT=27 (Activity Detection)"| ESP32
+    RC522 <-->|"SPI: 5,18,23,19,17"| ESP32
+    OLED <-->|"I2C: 21,22"| ESP32
     ESP32 -->|"GPIO 25"| BUZ
+    PIR -->|"GPIO 27"| ESP32
+    ESP32 -->|"GPIO 26,32,33"| LEDS
     ESP32 <-->|"Wi-Fi + X-Device-ID / X-Device-Key"| API
 ```
-
-## 4. Security & Verification Policy
-- Each ESP32 authenticates using `X-Device-ID` and a provisioned secret `X-Device-Key` (never hardcoded globally).
-- An RFID card scan confirms card presence, **not** physical identity by itself. High-stakes sessions can enable `requires_supervised_verification=true`, marking scans as pending faculty/PIN confirmation in the Faculty Live Attendance console.
-- PIR sensors report motion/activity state (`activity_detected` / `idle`), never exact student headcount.

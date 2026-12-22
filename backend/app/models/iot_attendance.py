@@ -46,6 +46,8 @@ class Device(Base):
     pir_sensor_status: Mapped[str] = mapped_column(String(24), default="unknown", nullable=False)
     firmware_version: Mapped[str] = mapped_column(String(32), default="1.0.0", nullable=False)
     last_heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    active_kiosk_student_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    active_kiosk_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     is_demo_data: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 

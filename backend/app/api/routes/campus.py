@@ -7,10 +7,12 @@ from app.core.database import get_db
 from app.core.deps import get_current_user, require_roles
 from app.models import (
     AcademicNotice,
+    AttendanceSession,
     Classroom,
     Device,
     EmergencyAlert,
     EnergyRecord,
+    Faculty,
     LaboratoryAsset,
     LaboratoryBooking,
     LostFoundItem,
@@ -18,6 +20,8 @@ from app.models import (
     QueueRecord,
     Role,
     SensorEvent,
+    Subject,
+    Timetable,
     User,
 )
 from app.schemas import (
@@ -460,3 +464,72 @@ async def what_if_simulator(
         eco_hvac_enabled=payload.eco_hvac_enabled,
         pir_auto_cutoff=payload.pir_auto_cutoff,
     )
+
+
+@router.get("/resource-planning")
+async def smart_resource_planning(
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Module 3: Smart Academic Resource Planning & Timetable with PIR + LED room state."""
+    rooms = (await db.execute(select(Classroom))).scalars().all()
+    tt_rows = (
+        await db.execute(
+            select(Timetable, Subject, Classroom, Faculty, User)
+            .join(Subject, Timetable.subject_id == Subject.id)
+            .join(Classroom, Timetable.classroom_id == Classroom.id)
+            .join(Faculty, Timetable.faculty_id == Faculty.id)
+            .join(User, Faculty.user_id == User.id)
+        )
+    ).all()
+    active_sessions = (
+        await db.execute(select(AttendanceSession).where(AttendanceSession.status == "active"))
+    ).scalars().all()
+    active_room_ids = {s.classroom_id for s in active_sessions}
+    energy_by_room = {e.classroom_id: e for e in (await db.execute(select(EnergyRecord))).scalars().all()}
+
+    room_status = []
+    for r in rooms:
+        pir_active = r.current_activity_status == "activity_detected"
+        has_session = r.id in active_room_ids
+        if pir_active:
+            led_state = "occupied"
+        elif has_session or (r.id in energy_by_room and energy_by_room[r.id].hvac_state == "idle_alert"):
+            led_state = "idle_waste"
+        else:
+            led_state = "available"
+
+        room_status.append(
+            {
+                "id": r.id,
+                "room_code": r.room_code,
+                "name": r.name,
+                "building": r.building,
+                "room_type": r.room_type,
+                "capacity": r.capacity,
+                "pir_activity": r.current_activity_status,
+                "led_state": led_state,
+                "scheduled_slots_count": sum(1 for t, _, _, _, _ in tt_rows if t.classroom_id == r.id),
+                "idle_waste_kwh": energy_by_room[r.id].idle_waste_kwh if r.id in energy_by_room else 0.0,
+            }
+        )
+
+    return {
+        "measurement_policy": "PIR detects motion/activity only (not exact headcount) and drives Green/Red/Amber room LED indicators.",
+        "rooms": room_status,
+        "timetable": [
+            {
+                "id": t.id,
+                "day_of_week": t.day_of_week,
+                "start_time": t.start_time,
+                "end_time": t.end_time,
+                "session_type": t.session_type,
+                "subject_code": s.code,
+                "subject_name": s.name,
+                "classroom_code": c.room_code,
+                "building": c.building,
+                "faculty_name": u.full_name,
+            }
+            for t, s, c, _, u in tt_rows
+        ],
+    }

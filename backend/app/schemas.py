@@ -95,7 +95,7 @@ class RfidReplaceRequest(BaseModel):
 class DeviceRegisterRequest(BaseModel):
     device_uid: str = Field(min_length=3, max_length=64)
     name: str = Field(min_length=2, max_length=120)
-    device_type: Literal["esp32_combo", "esp32_rfid", "esp32_pir"] = "esp32_combo"
+    device_type: Literal["esp32_combo", "esp32_rfid", "esp32_pir", "esp32_library_kiosk", "esp32_shared_kiosk"] = "esp32_combo"
     classroom_id: int | None = None
 
 
@@ -193,10 +193,11 @@ class TimetableCreate(BaseModel):
 
 class LibraryBookCreate(BaseModel):
     isbn: str = Field(min_length=4, max_length=32)
+    rfid_tag_uid: str | None = Field(default=None, max_length=64)
     title: str = Field(min_length=2, max_length=220)
     author: str = Field(min_length=2, max_length=160)
     category: str = Field(min_length=2, max_length=80)
-    shelf_location: str = Field(default="Main Library", max_length=64)
+    shelf_location: str = Field(default="Digital Library", max_length=64)
     total_copies: int = Field(default=1, ge=1, le=500)
     description: str = ""
 
@@ -204,6 +205,26 @@ class LibraryBookCreate(BaseModel):
 class LibraryBorrowRequest(BaseModel):
     book_id: int
     card_uid: str | None = None
+
+
+class LibraryKioskScanPayload(BaseModel):
+    tag_uid: str = Field(min_length=4, max_length=64)
+    borrower_card_uid: str | None = Field(default=None, max_length=64)
+    action: Literal["auto", "borrow", "return"] = "auto"
+
+
+class SharedRfidTapPayload(BaseModel):
+    uid: str = Field(min_length=4, max_length=64)
+    mode: Literal["auto", "library", "attendance", "progress"] = "auto"
+    borrower_card_uid: str | None = Field(default=None, max_length=64)
+    scanned_at: datetime | None = None
+    offline_buffered: bool = False
+
+
+class AcademicMessageCreate(BaseModel):
+    recipient_user_id: int
+    subject_id: int | None = None
+    message: str = Field(min_length=1, max_length=2000)
 
 
 class RfidScanPayload(BaseModel):

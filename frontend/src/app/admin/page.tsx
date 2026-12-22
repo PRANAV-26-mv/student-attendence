@@ -26,7 +26,7 @@ import {
   ShieldAlert,
   Users,
 } from "lucide-react";
-import { API_BASE, apiFetch, CurrentUser } from "@/lib/api";
+import { API_BASE, ApiError, apiFetch, CurrentUser } from "@/lib/api";
 import { PortalShell, NavTab } from "@/components/layout/PortalShell";
 import { DataTable } from "@/components/ui/DataTable";
 import { ModalDialog } from "@/components/ui/ModalDialog";
@@ -177,6 +177,25 @@ export default function AdminPortalPage() {
   // Notification compose state
   const [notifForm, setNotifForm] = useState({ title: "", message: "", audience: "all", category: "general" });
 
+  // Module 1: Digital Library admin state
+  const [libAdmin, setLibAdmin] = useState<{
+    analytics: { total_titles: number; total_copies: number; available_copies: number; active_loans: number; overdue_loans: number; rfid_kiosk_scans: number };
+    books: { id: number; isbn: string; rfid_tag_uid: string | null; title: string; author: string; category: string; shelf_location: string; total_copies: number; available_copies: number }[];
+    transactions: { id: number; book_title: string; student_code: string; student_name: string; status: string; due_at: string }[];
+  } | null>(null);
+  const [bookForm, setBookForm] = useState({ isbn: "", rfid_tag_uid: "", title: "", author: "", category: "IoT & Embedded", shelf_location: "Digital Library - Stack A", total_copies: 3 });
+
+  // Module 3: Resource Planning & Timetable state
+  const [timetables, setTimetables] = useState<{
+    id: number; day_of_week: string; start_time: string; end_time: string; session_type: string; subject_code: string; subject_name: string; classroom_code: string; building: string; faculty_name: string;
+  }[]>([]);
+  const [resourcePlan, setResourcePlan] = useState<{
+    measurement_policy: string;
+    rooms: { id: number; room_code: string; name: string; building: string; pir_activity: string; led_state: string; scheduled_slots_count: number; idle_waste_kwh: number }[];
+  } | null>(null);
+  const [slotForm, setSlotForm] = useState({ subject_id: 1, faculty_id: 1, classroom_id: 1, semester_id: 1, day_of_week: "Thu", start_time: "10:00", end_time: "11:00", session_type: "lecture" });
+  const [slotConflict, setSlotConflict] = useState<{ conflicts: string[]; alternative_suggestions: { day_of_week: string; start_time: string; end_time: string }[] } | null>(null);
+
   const handleSendNotification = async (e: React.FormEvent) => {
     e.preventDefault();
     const res = await apiFetch<{ recipients: number }>("/api/campus/notifications/send", {
@@ -203,7 +222,7 @@ export default function AdminPortalPage() {
         return;
       }
       setUser(me);
-      const [ov, st, fa, rf, dv, att, cat, au] = await Promise.all([
+      const [ov, st, fa, rf, dv, att, cat, au, lb, tts, rp] = await Promise.all([
         apiFetch<AdminOverview>("/api/admin/overview"),
         apiFetch<StudentRow[]>("/api/admin/students"),
         apiFetch<FacultyRow[]>("/api/admin/faculty"),
@@ -215,6 +234,9 @@ export default function AdminPortalPage() {
           chain_integrity: { valid: boolean; checked_entries: number };
           logs: { id: number; action: string; entity_type: string; details: string; entry_hash: string; created_at: string }[];
         }>("/api/admin/system/audit-logs"),
+        apiFetch<typeof libAdmin>("/api/admin/library"),
+        apiFetch<typeof timetables>("/api/admin/timetables"),
+        apiFetch<typeof resourcePlan>("/api/campus/resource-planning"),
       ]);
       setOverview(ov);
       setStudents(st);
@@ -224,6 +246,18 @@ export default function AdminPortalPage() {
       setAttendance(att);
       setCatalog(cat);
       setAuditInfo(au);
+      setLibAdmin(lb);
+      setTimetables(tts);
+      setResourcePlan(rp);
+      if (cat.subjects[0] && fa[0] && cat.classrooms[0] && cat.semesters[0]) {
+        setSlotForm((sf) => ({
+          ...sf,
+          subject_id: cat.subjects[0].id,
+          faculty_id: fa[0].id,
+          classroom_id: cat.classrooms[0].id,
+          semester_id: cat.semesters.find((s) => s.is_current)?.id || cat.semesters[0].id,
+        }));
+      }
       if (cat.departments[0]) {
         setStuForm((f) => ({
           ...f,
@@ -325,6 +359,43 @@ export default function AdminPortalPage() {
       method: "POST",
     });
     setStatusMsg(res.message);
+    await loadAll();
+  };
+
+  const handleScheduleSlot = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSlotConflict(null);
+    try {
+      await apiFetch("/api/admin/timetables", {
+        method: "POST",
+        body: JSON.stringify(slotForm),
+      });
+      setStatusMsg("Timetable slot scheduled with zero conflicts.");
+      await loadAll();
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409 && typeof err.detail === "object" && err.detail !== null) {
+        setSlotConflict(err.detail as typeof slotConflict);
+      } else {
+        setStatusMsg(err instanceof Error ? err.message : "Failed to schedule slot.");
+      }
+    }
+  };
+
+  const handleDeleteSlot = async (slotId: number) => {
+    await apiFetch(`/api/admin/timetables/${slotId}`, { method: "DELETE" });
+    setStatusMsg("Timetable slot removed.");
+    await loadAll();
+  };
+
+  const handleAddBook = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await apiFetch("/api/admin/library/books", {
+      method: "POST",
+      body: JSON.stringify({ ...bookForm, rfid_tag_uid: bookForm.rfid_tag_uid || undefined }),
+    });
+    setBookForm({ isbn: "", rfid_tag_uid: "", title: "", author: "", category: "IoT & Embedded", shelf_location: "Digital Library - Stack A", total_copies: 3 });
+    setStatusMsg("RFID-tagged book added to Digital Library.");
+    await loadAll();
   };
 
   const handleBackup = async () => {
@@ -365,7 +436,8 @@ export default function AdminPortalPage() {
     { id: "rfid", label: "RFID Cards & Scans", icon: <CreditCard className="h-4 w-4" aria-hidden="true" /> },
     { id: "attendance", label: "Attendance & PDF", icon: <FileCheck2 className="h-4 w-4" aria-hidden="true" /> },
     { id: "devices", label: "ESP32 Hardware", icon: <Cpu className="h-4 w-4" aria-hidden="true" /> },
-    { id: "academics", label: "Timetable & Academics", icon: <CalendarClock className="h-4 w-4" aria-hidden="true" /> },
+    { id: "library", label: "M1: Digital Library", icon: <BookOpen className="h-4 w-4" aria-hidden="true" /> },
+    { id: "academics", label: "M3: Resource & Timetable", icon: <CalendarClock className="h-4 w-4" aria-hidden="true" /> },
     { id: "twin", label: "Digital Twin Campus", icon: <Building2 className="h-4 w-4" aria-hidden="true" /> },
     { id: "system", label: "Audits, Backups & 2FA", icon: <Settings className="h-4 w-4" aria-hidden="true" /> },
   ];
@@ -670,37 +742,155 @@ export default function AdminPortalPage() {
         </div>
       )}
 
-      {activeTab === "academics" && (
-        <div className="space-y-4">
-          <div className="glass-card p-6 flex flex-wrap items-center justify-between gap-4">
-            <div>
-              <h2 className="text-base font-bold">Constraint-Based Timetable Generator</h2>
-              <p className="text-xs text-[var(--text-muted)]">
-                Schedules all assigned semester subjects without faculty, room, or time overlaps.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={handleAutoTimetable}
-              className="min-h-11 rounded-xl bg-gradient-to-r from-[#8B5CF6] to-[#6D28D9] px-5 py-2 text-sm font-bold text-white"
-            >
-              Auto-Generate Conflict-Free Timetable
-            </button>
+      {activeTab === "library" && libAdmin && (
+        <div className="space-y-5">
+          <div className="grid gap-3 sm:grid-cols-4">
+            {[
+              { label: "Total Titles", val: libAdmin.analytics.total_titles },
+              { label: "Available Copies", val: `${libAdmin.analytics.available_copies}/${libAdmin.analytics.total_copies}` },
+              { label: "Active Loans", val: libAdmin.analytics.active_loans },
+              { label: "RFID Kiosk Scans", val: libAdmin.analytics.rfid_kiosk_scans },
+            ].map((k) => (
+              <div key={k.label} className="glass-card p-4">
+                <p className="text-xs text-[var(--text-muted)]">{k.label}</p>
+                <p className="mt-1 text-xl font-extrabold">{k.val}</p>
+              </div>
+            ))}
           </div>
-          {catalog && (
-            <DataTable
-              caption="Registered campus classrooms"
-              rowKey={(r) => r.id}
-              rows={catalog.classrooms}
-              columns={[
-                { key: "code", header: "Room Code", render: (r) => r.room_code },
-                { key: "name", header: "Classroom Name", render: (r) => r.name },
-                { key: "building", header: "Building", render: (r) => r.building },
-                { key: "cap", header: "Capacity", render: (r) => r.capacity },
-                { key: "pir", header: "PIR Activity", render: (r) => r.current_activity_status },
-              ]}
-            />
+
+          <form onSubmit={handleAddBook} className="glass-card p-6 space-y-3">
+            <h2 className="text-base font-bold">Module 1: Register Book &amp; RFID Tag</h2>
+            <div className="grid gap-3 md:grid-cols-3">
+              <input required placeholder="Book Title" className="scip-input" value={bookForm.title} onChange={(e) => setBookForm({ ...bookForm, title: e.target.value })} />
+              <input required placeholder="Author" className="scip-input" value={bookForm.author} onChange={(e) => setBookForm({ ...bookForm, author: e.target.value })} />
+              <input required placeholder="ISBN" className="scip-input" value={bookForm.isbn} onChange={(e) => setBookForm({ ...bookForm, isbn: e.target.value })} />
+              <input placeholder="RFID Tag UID (e.g. BK:10:04:DD)" className="scip-input" value={bookForm.rfid_tag_uid} onChange={(e) => setBookForm({ ...bookForm, rfid_tag_uid: e.target.value })} />
+              <input required placeholder="Category" className="scip-input" value={bookForm.category} onChange={(e) => setBookForm({ ...bookForm, category: e.target.value })} />
+              <button type="submit" className="min-h-12 rounded-xl bg-gradient-to-r from-[#8B5CF6] to-[#6D28D9] text-sm font-bold text-white">
+                Add RFID Book
+              </button>
+            </div>
+          </form>
+
+          <DataTable
+            caption="Digital Library RFID inventory"
+            rowKey={(r) => r.id}
+            rows={libAdmin.books}
+            columns={[
+              { key: "title", header: "Book", render: (r) => `${r.title} — ${r.author}` },
+              { key: "tag", header: "RFID Tag UID", render: (r) => <span className="font-mono text-xs font-bold">{r.rfid_tag_uid || "Unassigned"}</span> },
+              { key: "cat", header: "Category", render: (r) => r.category },
+              { key: "avail", header: "Copies", render: (r) => `${r.available_copies}/${r.total_copies}` },
+            ]}
+          />
+        </div>
+      )}
+
+      {activeTab === "academics" && (
+        <div className="space-y-5">
+          {resourcePlan && (
+            <div className="glass-card p-6 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-base font-bold">Module 3: PIR Motion &amp; LED Room Resource Monitor</h2>
+                  <p className="text-xs text-[var(--text-muted)]">{resourcePlan.measurement_policy}</p>
+                </div>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+                {resourcePlan.rooms.map((rm) => (
+                  <div key={rm.id} className="rounded-2xl border border-[var(--border-glass)] bg-[var(--bg-secondary)]/65 p-3.5 text-xs space-y-1">
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold">{rm.room_code}</span>
+                      <span
+                        className={`inline-block h-3 w-3 rounded-full ${
+                          rm.led_state === "occupied"
+                            ? "bg-[#EF4444]"
+                            : rm.led_state === "idle_waste"
+                            ? "bg-[#F59E0B]"
+                            : "bg-[#10B981]"
+                        }`}
+                      />
+                    </div>
+                    <p className="font-semibold">{rm.building}</p>
+                    <p className="text-[var(--text-muted)]">LED: {rm.led_state.replace("_", " ")} &bull; Slots: {rm.scheduled_slots_count}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
           )}
+
+          <div className="glass-card p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <h2 className="text-base font-bold">Constraint-Based Timetable Scheduler</h2>
+                <p className="text-xs text-[var(--text-muted)]">
+                  Detects faculty, room, and time collisions automatically and suggests conflict-free alternatives.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleAutoTimetable}
+                className="min-h-11 rounded-xl bg-gradient-to-r from-[#8B5CF6] to-[#6D28D9] px-5 py-2 text-sm font-bold text-white"
+              >
+                Auto-Generate Conflict-Free Timetable
+              </button>
+            </div>
+
+            {catalog && (
+              <form onSubmit={handleScheduleSlot} className="grid gap-2 sm:grid-cols-3 lg:grid-cols-6 pt-2 border-t border-[var(--border-glass)]">
+                <select aria-label="Subject" className="scip-input text-xs" value={slotForm.subject_id} onChange={(e) => setSlotForm({ ...slotForm, subject_id: Number(e.target.value) })}>
+                  {catalog.subjects.map((s) => <option key={s.id} value={s.id}>{s.code}</option>)}
+                </select>
+                <select aria-label="Faculty" className="scip-input text-xs" value={slotForm.faculty_id} onChange={(e) => setSlotForm({ ...slotForm, faculty_id: Number(e.target.value) })}>
+                  {faculty.map((f) => <option key={f.id} value={f.id}>{f.full_name}</option>)}
+                </select>
+                <select aria-label="Classroom" className="scip-input text-xs" value={slotForm.classroom_id} onChange={(e) => setSlotForm({ ...slotForm, classroom_id: Number(e.target.value) })}>
+                  {catalog.classrooms.map((r) => <option key={r.id} value={r.id}>{r.room_code}</option>)}
+                </select>
+                <select aria-label="Day" className="scip-input text-xs" value={slotForm.day_of_week} onChange={(e) => setSlotForm({ ...slotForm, day_of_week: e.target.value })}>
+                  {["Mon", "Tue", "Wed", "Thu", "Fri"].map((d) => <option key={d} value={d}>{d}</option>)}
+                </select>
+                <input aria-label="Start time" className="scip-input text-xs" value={slotForm.start_time} onChange={(e) => setSlotForm({ ...slotForm, start_time: e.target.value })} />
+                <button type="submit" className="min-h-12 rounded-xl bg-[#6D28D9] text-xs font-bold text-white">
+                  Schedule Slot
+                </button>
+              </form>
+            )}
+
+            {slotConflict && (
+              <div role="alert" className="rounded-xl border border-[#EF4444]/40 bg-[#EF4444]/10 p-3 text-xs space-y-1">
+                <p className="font-bold text-[#B91C1C] dark:text-[#FCA5A5]">
+                  Conflict Detected: {slotConflict.conflicts.join(" ")}
+                </p>
+                <p>
+                  Suggested open slots:{" "}
+                  {slotConflict.alternative_suggestions.map((a) => `${a.day_of_week} ${a.start_time}-${a.end_time}`).join(" | ")}
+                </p>
+              </div>
+            )}
+          </div>
+
+          <DataTable
+            caption="Scheduled campus timetable slots"
+            rowKey={(r) => r.id}
+            rows={timetables}
+            columns={[
+              { key: "day", header: "Day", render: (r) => r.day_of_week },
+              { key: "time", header: "Time", render: (r) => `${r.start_time} - ${r.end_time}` },
+              { key: "subj", header: "Subject", render: (r) => `${r.subject_code} (${r.subject_name})` },
+              { key: "room", header: "Room", render: (r) => `${r.classroom_code} (${r.building})` },
+              { key: "fac", header: "Faculty", render: (r) => r.faculty_name },
+              {
+                key: "del",
+                header: "Remove",
+                render: (r) => (
+                  <button type="button" onClick={() => handleDeleteSlot(r.id)} className="rounded-lg bg-[#EF4444]/15 px-2.5 py-1 text-xs font-bold text-[#EF4444]">
+                    Delete
+                  </button>
+                ),
+              },
+            ]}
+          />
         </div>
       )}
 
